@@ -4,13 +4,16 @@ actions it names with `audit.action`.
 Recording is on only while there is someone to blame: a signed-in user's write request (POST, PUT, PATCH,
 DELETE), or a block run with `audit.acting_as(...)`. Events are written in the same transaction as the change.
 `QuerySet.update` and `bulk_create` send no signals, so they are not recorded; use `audit.action` for those.
+(`QuerySet.delete` is recorded, row by row.)
 A failure to record is logged and never fails the request.
 """
+import json
 import logging
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models.fields.files import FieldFile
 from django.db.models.signals import m2m_changed, post_delete, post_save, pre_save
@@ -67,6 +70,8 @@ class AuditLogger:
 
     # Never logged, by field name.
     secret_words = ('password', 'token', 'secret', 'api_key')
+    # Longest text, or JSON, stored for one value.
+    max_value = 500
 
     def __init__(self):
         self.models = {}  # model class -> field names left out
@@ -126,16 +131,29 @@ class AuditLogger:
 
     def snapshot(self, instance):
         left_out = self.models.get(type(instance), set())
-        return {f.attname: self._plain(getattr(instance, f.attname)) for f in instance._meta.concrete_fields
+        return {f.attname: self._value(f, getattr(instance, f.attname)) for f in instance._meta.concrete_fields
                 if not f.primary_key and not getattr(f, 'auto_now', False) and not getattr(f, 'auto_now_add', False)
                 and f.name not in left_out and not any(word in f.name.lower() for word in self.secret_words)}
 
     @staticmethod
-    def _plain(value):
+    def _value(field, value):
+        """The value as the database will hold it, so "40" assigned to a decimal field that holds 40.00
+        does not look like a change."""
         if isinstance(value, FieldFile):
-            value = value.name
-        if isinstance(value, str) and len(value) > 500:
-            value = value[:500] + '...'
+            return value.name
+        try:
+            return field.to_python(value)
+        except ValidationError:
+            return value
+
+    def _clip(self, value):
+        """What is stored for a value: long text is cut, and JSON that is too long becomes a short note."""
+        if isinstance(value, str) and len(value) > self.max_value:
+            return value[:self.max_value] + '...'
+        if isinstance(value, (dict, list)):
+            size = len(json.dumps(value, default=str))
+            if size > self.max_value:
+                return f'<{size} characters of JSON, not recorded>'
         return value
 
     @staticmethod
@@ -179,16 +197,17 @@ class AuditLogger:
             return
         after = self.snapshot(instance)
         if created:
-            self._write('created', instance, after)
+            self._write('created', instance, {name: self._clip(value) for name, value in after.items()})
             return
         before = getattr(instance, '_audit_before', None) or {}
-        changes = {name: [before.get(name), value] for name, value in after.items() if before.get(name) != value}
+        changes = {name: [self._clip(before.get(name)), self._clip(value)]
+                   for name, value in after.items() if before.get(name) != value}
         if changes:
             self._write('updated', instance, changes)
 
     def _deleted(self, sender, instance, **kwargs):
         if self._active():
-            self._write('deleted', instance, self.snapshot(instance))
+            self._write('deleted', instance, {name: self._clip(value) for name, value in self.snapshot(instance).items()})
 
     def _links_changed(self, sender, instance, action, reverse, pk_set, **kwargs):
         """A many-to-many of an audited model changed: recorded as an update of that model."""

@@ -107,11 +107,14 @@ with audit.acting_as('whatsapp:+91...', 'prabhat'):           # work with no sig
   `audit.action` gets one generic `request` event with the method and route.
 - **Many-to-many fields** of an audited model are recorded as an update: `{field: {added: [ids]}}`.
 - **Left out of `changes`:** fields set automatically (`auto_now`), fields whose name has `password`, `token`,
-  `secret` or `api_key`, and anything in `exclude`. Long text is cut at 500 characters. Request bodies are never stored.
+  `secret` or `api_key`, and anything in `exclude`. Long text is cut at 500 characters and JSON over 500 characters
+  becomes a short note, but a change is still noticed (values are compared whole, and as the database holds them, so
+  `"40"` set on a field holding `40.00` is not a change). Put `exclude` on big JSON blobs. Request bodies are never stored.
 - **Same transaction:** an event is written with the change, so a rolled-back request leaves no event. If writing
   an event fails, the error is logged and the request is not affected.
 - **Not recorded:** `QuerySet.update` and `bulk_create` (they send no signals; use `audit.action`), refused
-  requests, and writes by code with no user context.
+  requests, and writes by code with no user context, including a background thread (it starts with none).
+  `QuerySet.delete` is recorded, row by row, and so are audited rows removed by a cascade.
 
 ## Checks and tests
 
