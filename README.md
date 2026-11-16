@@ -4,7 +4,7 @@ Common code for Loopin agents (PlanBot and the ones to come). It plugs an agent 
 [central-loopin-access](https://github.com/loopin-ai/central-loopin-access), which says who a person is and
 what they may do, so an agent writes almost no access code of its own. Python package: `loopin_agent`.
 
-Built so far: the **access** part. Deployment tooling and a frontend kit are planned.
+Built so far: the **access** part and the **audit log**. Deployment tooling and a frontend kit are planned.
 
 ## Plugging an agent in
 
@@ -81,6 +81,37 @@ sequenceDiagram
 | 503 | `access_unavailable` | the service is unreachable, failing, not set up, or rejected this agent's key |
 
 The middleware also sets `request.access` (user, company, role, `permissions`, `is_company_admin`) for views.
+
+## Audit log: who did what
+
+The kit records which signed-in user did what, in the agent's own database (`loopin_agent.AuditEvent`; the
+agent's `migrate` creates the table). Each row has the user (id, username, company, role), the request (method,
+route, the permissions the view needed, address, and a `request_id` shared by everything one request did), the
+target (type, id, label), and `changes` or `details`.
+
+```python
+from loopin_agent import audit, audited
+
+@audited                              # every create, update and delete of this model is recorded,
+class Product(models.Model): ...      # as {field: [old, new]}; `@audited(exclude=['notes'])` leaves fields out
+
+audit.action('quote.approved', quote, note='ok by finance')   # a named action that is not a plain change
+
+with audit.acting_as('whatsapp:+91...', 'prabhat'):           # work with no signed-in user, such as a webhook
+    ...
+```
+
+- **When it records:** only during a signed-in user's write request (POST, PUT, PATCH, DELETE) or inside
+  `acting_as`. Reads, public views and background work are not recorded.
+- **Every write is visible:** a write that went through (status below 400) and produced no model event and no
+  `audit.action` gets one generic `request` event with the method and route.
+- **Many-to-many fields** of an audited model are recorded as an update: `{field: {added: [ids]}}`.
+- **Left out of `changes`:** fields set automatically (`auto_now`), fields whose name has `password`, `token`,
+  `secret` or `api_key`, and anything in `exclude`. Long text is cut at 500 characters. Request bodies are never stored.
+- **Same transaction:** an event is written with the change, so a rolled-back request leaves no event. If writing
+  an event fails, the error is logged and the request is not affected.
+- **Not recorded:** `QuerySet.update` and `bulk_create` (they send no signals; use `audit.action`), refused
+  requests, and writes by code with no user context.
 
 ## Checks and tests
 

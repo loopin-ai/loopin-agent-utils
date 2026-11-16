@@ -9,5 +9,7 @@ class LoopinAgentConfig(AppConfig):
 
     def ready(self):
         from .access import checks  # noqa: F401  registers the startup checks
+        from .audit import audit
         # Importing the agent's catalogue registers its permissions, for the web server and commands alike.
         import_module(settings.LOOPIN_AGENT['PERMISSIONS'])
+        audit.connect()  # the agent's models are all loaded by now, so `@audited` has marked them
