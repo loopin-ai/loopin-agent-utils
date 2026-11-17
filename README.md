@@ -60,7 +60,7 @@ sequenceDiagram
     B->>A: API call, Authorization: Bearer token
     Note over A: the view's tag says what it needs<br/>(untagged: refused)
     A->>S: GET /api/v1/access, the token + X-Agent-Key<br/>(only if not remembered for this token)
-    S-->>A: user, company, role, permissions, expires_at
+    S-->>A: user, company, role, permissions,<br/>requestable, grants, expires_at
     Note over A: request.access is set,<br/>the request passes only if every needed permission is held
     A-->>B: the view's response, or a refusal
 ```
@@ -76,11 +76,31 @@ sequenceDiagram
 |---|---|---|
 | 401 | `invalid_token` | no Bearer token, or the service says it is not valid |
 | 403 | the service's code (`no_role`, `user_inactive`, ...) | the service refuses this user for this agent |
-| 403 | `permission_denied` (plus `permission`) | the user lacks a permission the view needs |
+| 403 | `permission_denied` (plus `permission` and `requestable`) | the user lacks a permission the view needs and has no grant for it; `requestable` says whether they may ask for it |
 | 403 | `permission_not_declared` | the view has no tag |
 | 503 | `access_unavailable` | the service is unreachable, failing, not set up, or rejected this agent's key |
 
-The middleware also sets `request.access` (user, company, role, `permissions`, `is_company_admin`) for views.
+The middleware also sets `request.access` (user, company, role, `permissions`, `requestable`, `grants`, `is_company_admin`) for views.
+
+### One-time grants
+
+A role can list permissions its holders do not have but may ask their company admin for (`requestable`). When an admin
+approves, the user gets a **grant**: the permission for a time window and a number of uses (default one). A grant is
+not in `permissions`; the middleware spends it:
+
+1. The user lacks a permission the view needs, but `access.grants` has it: the middleware calls the service's
+   `POST /api/v1/access/consume` (the user's token and the agent's key), which spends one use atomically.
+2. If the response is then 400 or higher (the action failed), it calls `POST /api/v1/access/release` to give the use back.
+   A 2xx or 3xx keeps it spent. Only the response status counts: work that fails later in a background thread has
+   already used the grant.
+3. If the view needs several permissions, grants are spent only when they cover every one the user lacks (all or none), and
+   all are given back if one cannot be spent. A failed release is logged and never changes the response.
+4. Otherwise the 403 says `permission_denied` with `requestable: true|false`, so a UI can show "Request access" (the
+   request screen is in the dashboard, which also lets admins approve).
+
+Neither call is retried (a repeat could spend or give back twice, so a lost call fails safe), and after either call
+the client forgets its cached answer so the next request sees the new grants. If the service cannot be reached the
+request is refused with 503.
 
 ## Audit log: who did what
 
@@ -122,7 +142,9 @@ with audit.acting_as('whatsapp:+91...', 'prabhat'):           # work with no sig
   warns (`W001`) about catalogue entries nothing uses. Run it in the deploy.
 - In an agent's tests, `with stub_access(['orders.view']):` (from `loopin_agent.access.testing`; it also works as
   a decorator) makes every request come from a user holding exactly those permissions, with no service needed.
-  `refusal=AccessRefused(403, 'no_role', '...')` makes the service refuse instead.
+  `refusal=AccessRefused(403, 'no_role', '...')` makes the service refuse instead. `requestable=[...]` and
+  `grants=[...]` (codes) set the user's requestable codes and one-time grants; spending a grant always works and
+  giving it back does nothing.
 
 ## Publishing
 

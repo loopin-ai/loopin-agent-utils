@@ -1,7 +1,8 @@
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from loopin_agent.access.catalogue import PublishError, catalogue
+from loopin_agent.access.catalogue import catalogue
+from loopin_agent.access.client import AccessClient, PublishError
 
 
 class Command(BaseCommand):
@@ -14,7 +15,7 @@ class Command(BaseCommand):
         if not catalogue.permissions:
             raise CommandError(f'No permissions are registered: is {conf["PERMISSIONS"]} the right module?')
         try:
-            result = catalogue.publish(conf['URL'], conf['AGENT_KEY'])
+            result = AccessClient(conf['URL'], conf['AGENT_KEY']).publish(catalogue.permissions)
         except PublishError as e:
             raise CommandError(str(e))
         for action, codes in result.items():

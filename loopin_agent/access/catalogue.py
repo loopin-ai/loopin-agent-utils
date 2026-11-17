@@ -1,11 +1,5 @@
-"""An agent's permissions, the rules that say what each view needs, and publishing the permissions."""
+"""An agent's permissions and the rules that say what each view needs."""
 import re
-
-import requests
-
-
-class PublishError(Exception):
-    pass
 
 
 class Rule:
@@ -19,10 +13,6 @@ class Rule:
         """Tag a view: a function, a class, or a method of a class-based view."""
         view.loopin_rule = self
         return view
-
-    def missing(self, access):
-        """The needed permissions the user does not hold."""
-        return [code for code in self.codes if code not in access.permissions]
 
     @staticmethod
     def of(view_func, method):
@@ -84,27 +74,6 @@ class PermissionCatalogue:
         if unknown:
             raise ValueError(f'Not in the permission catalogue: {", ".join(unknown)}')
         return Requires(codes)
-
-    def publish(self, url, agent_key, session=None):
-        """Send the catalogue to the access service and return its summary: the codes it created,
-        updated, reactivated and disabled."""
-        body = {'permissions': [{'code': code, 'name': name, 'description': description}
-                                for code, (name, description) in sorted(self.permissions.items())]}
-        try:
-            response = (session or requests).put(f'{url.rstrip("/")}/api/v1/agents/permissions', json=body,
-                                                 headers={'X-Agent-Key': agent_key}, timeout=10)
-        except requests.RequestException as e:
-            raise PublishError(f'The access service could not be reached: {e}') from e
-        if response.status_code != 200:
-            try:
-                detail = response.json().get('detail', response.text)
-            except ValueError:
-                detail = response.text[:200]
-            raise PublishError(f'The access service answered {response.status_code}: {detail}')
-        try:
-            return response.json()
-        except ValueError as e:
-            raise PublishError('The access service answered 200 with a body that is not JSON.') from e
 
 
 catalogue = PermissionCatalogue()

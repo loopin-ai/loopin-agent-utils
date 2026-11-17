@@ -23,7 +23,15 @@ class AccessMiddleware:
         self.client = AccessClient(self.conf['URL'], self.conf['AGENT_KEY'])
 
     def __call__(self, request):
-        return self.get_response(request)
+        response = self.get_response(request)
+        if response.status_code >= 400:
+            # The action did not happen, so give back any grant use spent for it.
+            for token, grant_id in getattr(request, 'loopin_spent', ()):
+                try:
+                    self.client.release(token, grant_id)
+                except (AccessRefused, AccessUnavailable) as e:
+                    logger.warning('Could not release grant %s: %s', grant_id, e)
+        return response
 
     @staticmethod
     def refuse(status, code, message, **extra):
@@ -50,8 +58,26 @@ class AccessMiddleware:
         except AccessUnavailable as e:
             return self.refuse(503, 'access_unavailable', str(e))
 
-        missing = rule.missing(access)
-        if missing:
-            return self.refuse(403, 'permission_denied', 'You do not have permission to do that.', permission=missing[0])
+        missing = [code for code in rule.codes if code not in access.permissions]
+        if not missing:
+            return None
+
+        # Permissions the user does not hold can be covered by one-time grants, but only all or none.
+        uncovered = [code for code in missing if code not in access.grants]
+        if uncovered:
+            return self.refuse(403, 'permission_denied', 'You do not have permission to do that.',
+                               permission=uncovered[0], requestable=uncovered[0] in access.requestable)
+        request.loopin_spent = []  # (token, grant id); released in __call__ if the response is an error
+        for code in missing:
+            try:
+                grant = self.client.consume(parts[1], code)
+            except AccessRefused as e:
+                if e.code == 'no_grant':
+                    return self.refuse(403, 'permission_denied', 'You do not have permission to do that.',
+                                       permission=code, requestable=code in access.requestable)
+                return self.refuse(e.status, e.code, e.detail)
+            except AccessUnavailable as e:
+                return self.refuse(503, 'access_unavailable', str(e))
+            request.loopin_spent.append((parts[1], grant['id']))
         return None
 
