@@ -37,3 +37,24 @@ def routes_declare_permissions(app_configs, **kwargs):
     if unused:
         problems.append(Warning(f'No route uses these permissions: {", ".join(unused)}', id='loopin_agent.W001'))
     return problems
+
+
+@register()
+def types_file_is_current(app_configs, **kwargs):
+    """The frontend's generated permission constants (the `types_file` setting) match the catalogue."""
+    path = settings.LOOPIN_AGENT['TYPES_FILE']
+    if not path or not catalogue.permissions:
+        return []
+    try:
+        expected = catalogue.typescript()
+    except ValueError as e:
+        return [Error(str(e), id='loopin_agent.E002')]
+    try:
+        with open(path, encoding='utf-8') as f:  # text mode: a checkout with CRLF line endings still matches
+            current = f.read()
+    except FileNotFoundError:
+        current = None
+    if current == expected:
+        return []
+    return [Error(f'{path} is {"missing" if current is None else "out of date"}.',
+                  hint='Run: python manage.py generate_permission_types', id='loopin_agent.E002')]

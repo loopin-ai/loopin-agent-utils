@@ -1,0 +1,177 @@
+/**
+ * What the signed-in user may do in this agent, for hiding and locking parts of the screen. It only
+ * decorates the UI: the agent's backend refuses what the user may not do, whatever is on screen.
+ *
+ * The answer lives in memory (React state) and nowhere else, so it cannot be edited in the browser.
+ * The kit has no idea how to sign a request: the agent passes `load`, which fetches `GET /api/access/`
+ * the way the rest of its app calls its API.
+ */
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type AnchorHTMLAttributes,
+  type ReactNode,
+} from 'react'
+
+/** A one-time grant: the permission for a time window and a number of uses. */
+export interface Grant {
+  id: string
+  /** Seconds since 1970. */
+  expires_at: number
+  uses_left: number
+}
+
+/** The answer of `GET /api/access/`, which is the access service's own answer. */
+export interface AccessAnswer {
+  user: { id: string; username: string; display_name: string }
+  company: { id: string; slug: string; name: string }
+  role: { id: string | null; name: string }
+  is_company_admin: boolean
+  /** Codes the user holds. */
+  permissions: string[]
+  /** Codes the user does not hold but may ask their company admin for. */
+  requestable: string[]
+  /** Approved one-time grants, by code. The action spends one. */
+  grants: Record<string, Grant>
+  expires_at: number
+}
+
+interface AccessContextValue {
+  answer: AccessAnswer | null
+  /** True until the first answer (or failure) arrives. */
+  loading: boolean
+  /** The last failure to load, cleared by the next success. The previous answer is kept meanwhile. */
+  error: Error | null
+  refresh: () => Promise<void>
+  dashboardUrl: string
+  agent: string
+}
+
+const AccessContext = createContext<AccessContextValue | null>(null)
+
+/** Coming back to the tab asks again, but no more often than this. */
+const FOCUS_THROTTLE_MS = 5000
+
+export function AccessProvider({
+  load,
+  dashboardUrl,
+  agent,
+  children,
+}: {
+  /** Fetches `GET /api/access/` with the user's token. */
+  load: () => Promise<AccessAnswer>
+  /** Where people ask for access, e.g. https://app.loopinai.co */
+  dashboardUrl: string
+  /** This agent's key, e.g. planbot. */
+  agent: string
+  children: ReactNode
+}) {
+  const [answer, setAnswer] = useState<AccessAnswer | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<Error | null>(null)
+  // `load` is usually an inline arrow, new on every render: reading it through a ref keeps it out of the effects.
+  const loadRef = useRef(load)
+  loadRef.current = load
+  const lastLoad = useRef(0)
+  const newest = useRef(0) // only the newest request may set state
+
+  const refresh = useCallback(async () => {
+    const mine = ++newest.current
+    lastLoad.current = Date.now()
+    try {
+      const next = await loadRef.current()
+      if (mine !== newest.current) return
+      setAnswer(next)
+      setError(null)
+    } catch (e) {
+      if (mine === newest.current) setError(e instanceof Error ? e : new Error(String(e)))
+    } finally {
+      if (mine === newest.current) setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  // A person who asked for access in the dashboard comes back to this tab: show what was approved.
+  useEffect(() => {
+    const onReturn = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastLoad.current > FOCUS_THROTTLE_MS) void refresh()
+    }
+    window.addEventListener('focus', onReturn)
+    document.addEventListener('visibilitychange', onReturn)
+    return () => {
+      window.removeEventListener('focus', onReturn)
+      document.removeEventListener('visibilitychange', onReturn)
+    }
+  }, [refresh])
+
+  // When the earliest grant runs out, ask again so the screen locks. Never more often than every few seconds,
+  // in case this computer's clock is ahead of the server's.
+  useEffect(() => {
+    const expiries = Object.values(answer?.grants ?? {}).map((grant) => grant.expires_at)
+    if (!expiries.length) return
+    const wait = Math.max(Math.min(...expiries) * 1000 - Date.now() + 1000, FOCUS_THROTTLE_MS)
+    const timer = setTimeout(() => void refresh(), wait)
+    return () => clearTimeout(timer)
+  }, [answer, refresh])
+
+  return (
+    <AccessContext.Provider value={{ answer, loading, error, refresh, dashboardUrl, agent }}>
+      {children}
+    </AccessContext.Provider>
+  )
+}
+
+export function usePermissions() {
+  const ctx = useContext(AccessContext)
+  if (!ctx) throw new Error('usePermissions must be used inside <AccessProvider>')
+  const { answer, dashboardUrl, agent, ...rest } = ctx
+  return {
+    ...rest,
+    answer,
+    /** True if the user holds the permission or has a one-time grant for it (the action then spends the grant). */
+    can: (code: string) => !!answer && (answer.permissions.includes(code) || code in answer.grants),
+    /** The one-time grant for the code, to show "one-time access", or null. */
+    grant: (code: string): Grant | null => answer?.grants[code] ?? null,
+    /** The dashboard page to ask for the permission, or null if the user cannot ask for it. */
+    requestUrl: (code: string): string | null =>
+      answer?.requestable.includes(code)
+        ? `${dashboardUrl.replace(/\/$/, '')}/requests/new?agent=${encodeURIComponent(agent)}&permission=${encodeURIComponent(code)}`
+        : null,
+  }
+}
+
+/** Shows `children` if the user can do all of `permission`, else `fallback`. Shows nothing until the answer has loaded. */
+export function Can({
+  permission,
+  fallback = null,
+  children,
+}: {
+  permission: string | string[]
+  fallback?: ReactNode
+  children: ReactNode
+}) {
+  const { can, loading } = usePermissions()
+  if (loading) return null
+  return <>{[permission].flat().every((code) => can(code)) ? children : fallback}</>
+}
+
+/** A link to the dashboard page to ask for `permission`. Shows nothing if the user cannot ask for it. */
+export function RequestAccess({
+  permission,
+  children = 'Request access',
+  ...rest
+}: { permission: string; children?: ReactNode } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href'>) {
+  const href = usePermissions().requestUrl(permission)
+  return href ? (
+    <a {...rest} href={href} target="_blank" rel="noopener noreferrer">
+      {children}
+    </a>
+  ) : null
+}
