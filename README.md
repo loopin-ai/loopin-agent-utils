@@ -1,55 +1,117 @@
 # loopin-agent-utils
 
-Common code for Loopin agents (PlanBot and the ones to come). It plugs an agent into
-[central-loopin-access](https://github.com/loopin-ai/central-loopin-access), which says who a person is and
-what they may do, so an agent writes almost no access code of its own. Python package: `loopin_agent`.
+The shared kit for Loopin agents (PlanBot and the ones to come). It plugs an agent into
+[central-loopin-access](https://github.com/loopin-ai/central-loopin-access), so an agent writes almost no access code of its own.
 
-Built so far: the **access** part and the **audit log**. Deployment tooling and a frontend kit are planned.
+- **Python package** `loopin_agent` (Django): checks every API request, records who did what, publishes the agent's permissions.
+- **Frontend kit** (React): shows, hides and locks parts of the screen by what the user may do.
 
-## Plugging an agent in
+**How access works.** Cognito proves who someone is. The access service decides what they may do: it holds companies, roles,
+permissions and approvals. The agent never looks at Cognito or at roles. It forwards the user's token to the service, then
+enforces the answer: *held permissions*, plus *requestable* ones the user may ask their company admin for, plus approved
+one-time *grants*.
 
-1. **Install it**, pinned to a tag, in the agent's `requirements.txt`:
-   `loopin-agent-utils @ git+https://github.com/loopin-ai/loopin-agent-utils.git@v0.1.0`
-2. **Call `configure` at the bottom of `settings.py`:**
+| You want to | You use |
+|---|---|
+| Declare what an API needs | `@requires(...)`, `@signed_in`, `@public` |
+| Know who is calling | `request.access` (user, company, role, permissions) |
+| Record who changed what | `@audited`, `audit.action(...)`, `audit.acting_as(...)` |
+| Hide or lock UI | `<Can>`, `usePermissions()`, `<RequestAccess>` |
+| Test without the service | `stub_access([...])` |
+
+## Backend setup (once per agent)
+
+1. **Install**, pinned to a tag, in `requirements.txt`:
+   `loopin-agent-utils @ git+https://github.com/loopin-ai/loopin-agent-utils.git@<tag>`
+2. **Configure** at the bottom of `settings.py`, and put CORS before it in `MIDDLEWARE`:
    ```python
    from loopin_agent.settings import configure
-   configure(globals(), permissions='companies.permissions')
+   configure(globals(), permissions='companies.permissions', types_file='../frontend/src/permissions.ts')
    ```
-   It adds the app and the middleware (after yours, so put CORS first) and reads `ACCESS_URL` and `ACCESS_AGENT_KEY` from the environment (the key says which agent this is).
-3. **Add the health route** in `urls.py`: `path('api/', include('loopin_agent.urls'))` gives `/api/health/`.
-4. **List the agent's permissions once**, in the module named above:
+   It adds the app and the access and audit middleware. Set these environment variables:
+   `ACCESS_URL` (the service) and `ACCESS_AGENT_KEY` (staff generate it in the service's admin; it also says which agent this is).
+   `types_file` is optional, see [Frontend setup](#frontend-setup).
+3. **Add the routes** in `urls.py`: `path('api/', include('loopin_agent.urls'))` gives `/api/health/` and `/api/access/`.
+4. **List the agent's permissions once**, in the module named in step 2:
    ```python
    from loopin_agent import permission
 
-   ORDERS_VIEW = permission('orders.view', 'View sales orders', 'See the sales orders.')
+   ORDERS_VIEW = permission('orders.view', 'View sales orders', 'See the sales orders.')   # code, name, description
    ORDERS_EDIT = permission('orders.edit', 'Edit sales orders')
    ```
+   Codes are lowercase words joined by dots. Reusing a code with a different name fails at import.
 5. **Tag every view:**
    ```python
    from loopin_agent import public, requires, signed_in
 
-   @requires(ORDERS_VIEW)             # a function view; put it above @api_view
+   @requires(ORDERS_VIEW)             # function view: put it above @api_view
    def orders(request): ...
 
    class OrderDetail(APIView):
-       @requires(ORDERS_VIEW)         # or tag each method of a class-based view
+       @requires(ORDERS_VIEW)         # class-based view: tag each method (or the class)
        def get(self, request): ...
        @requires(ORDERS_EDIT)
        def patch(self, request): ...
 
-   @signed_in                         # any signed-in user with access to this agent
-   @public                            # no sign-in at all (health, webhooks)
+   @signed_in                         # any signed-in user who has this agent
+   @public                            # no sign-in at all (health check, webhooks)
    ```
-   `@requires` needs at least one code, and several codes are all required. A tag on a method wins over the class's, which wins over
-   the function's. An unknown code fails at import, so a typo cannot ship. A view with no tag is refused.
-6. **Map the answer onto the agent's own models, in the agent's own code.** The kit only sets `request.access`
-   (user, company, role, `permissions`, `is_company_admin`). An agent that keeps its own company and user
-   rows (PlanBot: find the `Company` by `request.access.company['slug']`, make the local user) does it in its
-   own DRF authentication class, which runs after the middleware, so `request.access` is there. A plain
-   middleware would run too early: the check happens when the view is resolved.
-7. **Publish the catalogue on every deploy:** `python manage.py publish_permissions` (it needs the agent's key).
+   Several codes in one `@requires` are all required, and at least one is needed. A method's tag wins over the class's, which wins
+   over the function's. An unknown code fails at import, so a typo cannot ship. **A view with no tag is refused** (default deny).
+6. **Map the answer onto the agent's own models**, in the agent's code. The kit only sets `request.access` (`user`, `company`,
+   `role`, `permissions`, `requestable`, `grants`, `is_company_admin`). An agent with its own company and user rows (PlanBot:
+   find the `Company` by `request.access.company['slug']`) does that in a DRF authentication class. A plain middleware would run too early.
+7. **On every deploy** run `python manage.py check`, `migrate` (creates the audit table) and `python manage.py publish_permissions`.
 
-## What the middleware does
+## Frontend setup
+
+The frontend kit only decorates the UI. The backend refuses what the user may not do, whatever is on screen. The answer lives in
+React state, never in localStorage or a cookie.
+
+1. **Install** (React 18+ is a peer dependency): `npm i git+https://github.com/loopin-ai/loopin-agent-utils.git#<tag>`.
+   It is TypeScript source, compiled by the agent's own Vite and checked by its own `tsc`.
+2. **Generate the typed codes:** `python manage.py generate_permission_types` writes the file named by `types_file`
+   (or `--output path`; with neither it prints):
+   ```ts
+   export const PERMISSIONS = { ORDERS_EDIT: 'orders.edit', ... } as const   // a typo now fails to compile
+   ```
+   **Commit it.** The frontend is deployed from what is in git. With `types_file` set, `manage.py check` fails with
+   `loopin_agent.E002` when the file is missing or no longer matches the catalogue (line endings are ignored), so a deploy with a stale
+   file stops. If the frontend is in another repo, leave `types_file` unset and run the command with `--output`.
+3. **Wrap the app.** `load` is yours: fetch `GET /api/access/` the way the app already calls its API, with the user's token.
+   ```tsx
+   import { AccessProvider, Can, RequestAccess, usePermissions } from 'loopin-agent-utils/frontend'
+
+   <AccessProvider load={() => apiGet<AccessAnswer>('/access/')} dashboardUrl="https://app.loopinai.co" agent="planbot">
+     <Can permission={PERMISSIONS.DAY_CLOSE}                       // or an array: all are needed
+          fallback={<RequestAccess permission={PERMISSIONS.DAY_CLOSE} />}>
+       <CloseDayButton />
+     </Can>
+   </AccessProvider>
+
+   const { can, grant, requestUrl, answer, loading, error, refresh } = usePermissions()
+   ```
+
+| | |
+|---|---|
+| `can(code)` | true if the user holds the permission **or has a one-time grant** for it |
+| `grant(code)` | `{id, expires_at, uses_left}` for a "one-time access" label, else `null` |
+| `requestUrl(code)` | `<dashboardUrl>/requests/new?agent=<agent>&permission=<code>`, or `null` if the user cannot ask for it |
+| `<RequestAccess permission>` | a link to that page (new tab); extra props such as `className` go to the `<a>` |
+| `<Can>` | renders nothing until the first answer arrives, so a locked button never flashes |
+
+It asks again when the tab regains focus (at most every 5 seconds), so a user who asked for access in the dashboard sees the approval
+on return, and when the earliest grant runs out, so the screen locks. If loading fails, `error` is set and the last answer is kept.
+
+## Adding a feature (the everyday routine)
+
+1. **Backend:** add `permission('orders.export', 'Export sales orders')`, then tag the new view `@requires(ORDERS_EXPORT)`.
+2. **Regenerate** the frontend codes: `python manage.py generate_permission_types`, and commit the file.
+3. **Frontend:** wrap the new button in `<Can permission={PERMISSIONS.ORDERS_EXPORT} fallback={<RequestAccess .../>}>`.
+4. **Deploy the backend first.** `publish_permissions` makes the code appear in the service, where staff add it to roles as *held* or *requestable*.
+   Until a role lists it, only company admins with no role (who hold every permission) have it.
+
+## How a request is checked
 
 ```mermaid
 sequenceDiagram
@@ -58,62 +120,53 @@ sequenceDiagram
     participant S as access service
 
     B->>A: API call, Authorization: Bearer token
-    Note over A: the view's tag says what it needs<br/>(untagged: refused)
-    A->>S: GET /api/v1/access, the token + X-Agent-Key<br/>(only if not remembered for this token)
-    S-->>A: user, company, role, permissions,<br/>requestable, grants, expires_at
-    Note over A: request.access is set,<br/>the request passes only if every needed permission is held
+    Note over A: the view's tag says what it needs (untagged: refused)
+    A->>S: GET /api/v1/access, the token + X-Agent-Key (unless remembered for this token)
+    S-->>A: user, company, role, permissions, requestable, grants, expires_at
+    Note over A: sets request.access, lets the request through only if every needed permission is held or granted
     A-->>B: the view's response, or a refusal
 ```
 
-- **Default deny:** a view under the protected prefixes with no tag is refused (`permission_not_declared`).
-- **Cache:** the service's answer is kept in Django's cache (in memory per process unless `CACHES` says
-  otherwise, for example Redis to share it between processes) under a hash of the token, for the shorter of
-  60 seconds and the token's expiry. A refusal is never remembered. A failed connection is retried once; a slow
-  answer is not (connect timeout 2 s, read timeout 3 s). Every "unavailable" is logged as a warning or error.
+- **Cache:** the answer is kept in Django's cache for the shorter of 60 seconds and its `expires_at` (token expiry, or an earlier
+  grant expiry). In memory per process unless `CACHES` says otherwise (use Redis to share it). Refusals are never kept.
+- **Timeouts:** connect 2 s, read 3 s. A failed connection is retried once, a slow answer is not. Every "unavailable" is logged.
 - **Refusals** are JSON `{"error": "<message>", "code": "<code>"}`:
 
 | Status | Code | When |
 |---|---|---|
 | 401 | `invalid_token` | no Bearer token, or the service says it is not valid |
 | 403 | the service's code (`no_role`, `user_inactive`, ...) | the service refuses this user for this agent |
-| 403 | `permission_denied` (plus `permission` and `requestable`) | the user lacks a permission the view needs and has no grant for it; `requestable` says whether they may ask for it |
+| 403 | `permission_denied` (plus `permission`, `requestable`) | the user lacks a needed permission and has no grant; `requestable` says whether they may ask |
 | 403 | `permission_not_declared` | the view has no tag |
 | 503 | `access_unavailable` | the service is unreachable, failing, not set up, or rejected this agent's key |
 
-The middleware also sets `request.access` (user, company, role, `permissions`, `requestable`, `grants`, `is_company_admin`) for views.
+## One-time access (requests and grants)
 
-### One-time grants
+A role can list permissions its holders do not have but may ask their company admin for (*requestable*). The user asks in the
+dashboard, an admin approves for a time window and a number of uses (default one use, 8 hours), and the user then holds a **grant**.
+A grant is not in `permissions`. The middleware spends it:
 
-A role can list permissions its holders do not have but may ask their company admin for (`requestable`). When an admin
-approves, the user gets a **grant**: the permission for a time window and a number of uses (default one). A grant is
-not in `permissions`; the middleware spends it:
+1. A view needs a permission the user lacks, but `access.grants` has it: the middleware calls the service's `POST /access/consume`,
+   which spends one use atomically. If the view needs several permissions, grants are spent only when they cover **every** missing
+   one (all or none), and all are given back if one cannot be spent.
+2. If the response is then 400 or higher (the action failed), it calls `POST /access/release` to give the use back. A 2xx or 3xx keeps it spent.
+3. Neither call is retried, because a repeat could spend or give back twice, so a lost call fails safe. If the service cannot be reached,
+   the request is refused with 503. A failed release is logged and never changes the response.
 
-1. The user lacks a permission the view needs, but `access.grants` has it: the middleware calls the service's
-   `POST /api/v1/access/consume` (the user's token and the agent's key), which spends one use atomically.
-2. If the response is then 400 or higher (the action failed), it calls `POST /api/v1/access/release` to give the use back.
-   A 2xx or 3xx keeps it spent. Only the response status counts: work that fails later in a background thread has
-   already used the grant.
-3. If the view needs several permissions, grants are spent only when they cover every one the user lacks (all or none), and
-   all are given back if one cannot be spent. A failed release is logged and never changes the response.
-4. Otherwise the 403 says `permission_denied` with `requestable: true|false`, so a UI can show "Request access" (the
-   request screen is in the dashboard, which also lets admins approve).
-
-Neither call is retried (a repeat could spend or give back twice, so a lost call fails safe), and after either call
-the client forgets its cached answer so the next request sees the new grants. If the service cannot be reached the
-request is refused with 503.
+Grants are spent on **any** HTTP method, so grant write permissions, not reads. Only the response status counts: work that fails
+later in a background thread has already used the grant.
 
 ## Audit log: who did what
 
-The kit records which signed-in user did what, in the agent's own database (`loopin_agent.AuditEvent`; the
-agent's `migrate` creates the table). Each row has the user (id, username, company, role), the request (method,
-route, the permissions the view needed, address, and a `request_id` shared by everything one request did), the
-target (type, id, label), and `changes` or `details`.
+Recorded in the agent's own database (`loopin_agent.AuditEvent`; `migrate` creates the table): the user (id, username, company, role),
+the request (method, route, the permissions the view needed, address, and a `request_id` shared by everything one request did),
+the target (type, id, label), and `changes` or `details`.
 
 ```python
 from loopin_agent import audit, audited
 
-@audited                              # every create, update and delete of this model is recorded,
-class Product(models.Model): ...      # as {field: [old, new]}; `@audited(exclude=['notes'])` leaves fields out
+@audited                              # every create, update and delete of this model, as {field: [old, new]}
+class Product(models.Model): ...      # `@audited(exclude=['notes'])` leaves fields out
 
 audit.action('quote.approved', quote, note='ok by finance')   # a named action that is not a plain change
 
@@ -121,37 +174,34 @@ with audit.acting_as('whatsapp:+91...', 'prabhat'):           # work with no sig
     ...
 ```
 
-- **When it records:** only during a signed-in user's write request (POST, PUT, PATCH, DELETE) or inside
-  `acting_as`. Reads, public views and background work are not recorded.
-- **Every write is visible:** a write that went through (status below 400) and produced no model event and no
-  `audit.action` gets one generic `request` event with the method and route.
+- **When:** only during a signed-in user's write request (POST, PUT, PATCH, DELETE) or inside `acting_as`. Reads, public views and
+  background work are not recorded. A write that went through (status below 400) and produced no model event and no `audit.action`
+  gets one generic `request` event with the method and route.
 - **Many-to-many fields** of an audited model are recorded as an update: `{field: {added: [ids]}}`.
-- **Left out of `changes`:** fields set automatically (`auto_now`), fields whose name has `password`, `token`,
-  `secret` or `api_key`, and anything in `exclude`. Long text is cut at 500 characters and JSON over 500 characters
-  becomes a short note, but a change is still noticed (values are compared whole, and as the database holds them, so
-  `"40"` set on a field holding `40.00` is not a change). Put `exclude` on big JSON blobs. Request bodies are never stored.
-- **Same transaction:** an event is written with the change, so a rolled-back request leaves no event. If writing
-  an event fails, the error is logged and the request is not affected.
-- **Not recorded:** `QuerySet.update` and `bulk_create` (they send no signals; use `audit.action`), refused
-  requests, and writes by code with no user context, including a background thread (it starts with none).
-  `QuerySet.delete` is recorded, row by row, and so are audited rows removed by a cascade.
+- **Left out of `changes`:** `auto_now` fields, fields whose name has `password`, `token`, `secret` or `api_key`, and anything in `exclude`.
+  Long text is cut at 500 characters and JSON over 500 characters becomes a short note, but a change is still noticed (values are compared
+  whole, as the database holds them, so `"40"` set on a field holding `40.00` is not a change). Put `exclude` on big JSON blobs.
+  Request bodies are never stored.
+- **Same transaction:** the event is written with the change, so a rolled-back request leaves none. If writing an event fails, the
+  error is logged and the request is not affected.
+- **Not recorded:** `QuerySet.update` and `bulk_create` (they send no signals: use `audit.action`), refused requests, and writes by code
+  with no user context, including a background thread. `QuerySet.delete` is recorded row by row, and so are audited rows removed by a cascade.
 
-## Checks and tests
+## Checks, tests and publishing
 
-- `python manage.py check` fails with `loopin_agent.E001` for any route under the prefixes without a tag, and
-  warns (`W001`) about catalogue entries nothing uses. Run it in the deploy.
-- In an agent's tests, `with stub_access(['orders.view']):` (from `loopin_agent.access.testing`; it also works as
-  a decorator) makes every request come from a user holding exactly those permissions, with no service needed.
-  `refusal=AccessRefused(403, 'no_role', '...')` makes the service refuse instead. `requestable=[...]` and
-  `grants=[...]` (codes) set the user's requestable codes and one-time grants; spending a grant always works and
-  giving it back does nothing.
+- **`python manage.py check`** (run it in the deploy):
+  `E001` a route under the protected prefixes has no tag; `E002` the frontend constants file is missing or stale (only with `types_file`);
+  `W001` a catalogue entry nothing uses.
+- **`python manage.py publish_permissions`** sends the catalogue to the service: new codes are created, names updated, returning
+  codes reactivated, and codes no longer listed are **disabled** (never deleted). It prints what changed and exits non-zero on failure,
+  so a deploy stops when the catalogue cannot be published.
+- **Tests:** `with stub_access(['orders.view']):` (from `loopin_agent.access.testing`, also a decorator) makes every request come from
+  a user holding exactly those permissions, with no service. Options: `refusal=AccessRefused(403, 'no_role', '...')` makes the service
+  refuse; `requestable=[...]` and `grants=[...]` set requestable codes and one-time grants (spending one always works).
 
-## Publishing
+## Good to know
 
-`publish_permissions` sends the catalogue to the service, which creates new codes, updates names, reactivates
-returning codes and **disables** codes no longer listed (never deletes). It prints what changed and exits non-zero
-on failure, so a deploy stops when the catalogue cannot be published.
-
-## Limits
-
-Answers are cached for up to a minute, so a changed role or a disabled user takes up to that long to show. Roles are made by staff in the service's admin.
+- A changed role, approval or disabled user can take up to a minute to reach an agent (the cache). The tab-focus refresh in the
+  frontend covers the usual "I just asked, now it is approved" case.
+- Roles, and which permissions are held or requestable, are set by Loopin staff in the service's admin for now.
+- The agent key is a secret: keep it in the environment, never in git.
