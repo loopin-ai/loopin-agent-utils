@@ -16,7 +16,7 @@ temporary *grants*.
 | Declare what an API needs | `@requires(...)`, `@requires_by_method(...)`, `@signed_in`, `@public` |
 | Know who is calling | `request.access` (user, company, role, permissions) |
 | Record who changed what | `@audited`, `audit.action(...)`, `audit.acting_as(...)` |
-| Hide or lock UI | `<Can>`, `useGate()`, `usePermissions()`, `<RequestAccess>` |
+| Hide or lock UI | `<Gate>`, `<Can>`, `useGate()`, `usePermissions()`, `<RequestAccess>` |
 | Test without the service | `stub_access([...])` |
 
 ## Backend setup (once per agent)
@@ -111,6 +111,12 @@ React state, never in localStorage or a cookie.
 | `<Can>` | renders nothing until the first answer arrives, so a locked button never flashes |
 | `denied(body)` | for the JSON body of a failed call: `{permission, requestUrl}` if it is a `permission_denied` refusal (`requestUrl` is `null` if the user cannot ask), else `null`. Use it for a message with a link |
 | `describeGrant(grant)` | `Temporary access · 3 uses left · until 6:00 pm` |
+
+**`<Gate permission>`** is the ready-made way to draw one button. Allowed: the button as it is. Temporary grant: the button as it is, and hovering or
+tabbing to it shows how much access is left (*Temporary access · 3 uses left · until 6:00 pm*). Locked but requestable: the button stays in its own place, dimmed and unclickable, and hovering or tabbing to it
+opens a popover with the reason and a *Request access* link (new tab). Otherwise nothing. The popover floats, so nothing in the layout
+moves. The kit does the behaviour; pass `popoverClassName` and `linkClassName` for the look, and `message`, `linkText` or
+`align` (`start`, `center`, `end`) to change the text or the side.
 
 **`useGate(code)`** returns everything one button or page needs, with no styling, so each agent draws it in its own look:
 `state` is `loading`, `allowed`, `grant` (works through a temporary grant), `requestable` (show it locked, with a link to ask) or `denied`

@@ -11,6 +11,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   type AnchorHTMLAttributes,
@@ -204,4 +205,80 @@ export function useGate(code: string) {
   const url = held || temporary ? null : requestUrl(code)
   const state: GateState = loading ? 'loading' : held ? 'allowed' : temporary ? 'grant' : url ? 'requestable' : 'denied'
   return { state, grant: temporary, grantLabel: temporary && describeGrant(temporary), requestUrl: url }
+}
+
+/**
+ * One action drawn by what the user may do, with the behaviour in the kit and the look in the agent:
+ * as it is (`allowed`); with a popover on hover or keyboard focus telling how much temporary access is left
+ * (`grant`); locked in place, with a popover that explains and links to the request page (`requestable`); or
+ * not at all.
+ *
+ * Nothing moves: the action keeps its own place and size, and the popover floats under it. Pass classes for the
+ * popover, the link and the note; with none they are unstyled.
+ */
+export function Gate({
+  permission,
+  children,
+  message = 'You need permission for this. Ask your company admin.',
+  linkText = 'Request access',
+  align = 'center',
+  popoverClassName,
+  linkClassName,
+}: {
+  permission: string
+  children: ReactNode
+  message?: ReactNode
+  linkText?: ReactNode
+  /** Which edge of the action the popover lines up with, so one near the screen edge stays on screen. */
+  align?: 'start' | 'center' | 'end'
+  popoverClassName?: string
+  linkClassName?: string
+}) {
+  const { state, grantLabel, requestUrl } = useGate(permission)
+  const [open, setOpen] = useState(false)
+  const popoverId = useId()
+  if (state === 'allowed') return <>{children}</>
+  if (state !== 'grant' && state !== 'requestable') return null
+  const locked = state === 'requestable'
+  const side = align === 'start' ? { left: 0 } : align === 'end' ? { right: 0 } : { left: '50%', transform: 'translateX(-50%)' }
+  return (
+    <span
+      style={{ position: 'relative', display: 'inline-flex' }}
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+      onFocus={() => setOpen(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') setOpen(false)
+      }}
+    >
+      {locked ? (
+        <span tabIndex={0} aria-disabled="true" aria-describedby={popoverId} style={{ position: 'relative', display: 'inline-flex' }}>
+          {/* A disabled fieldset disables every button inside it, for the keyboard too. */}
+          <fieldset disabled style={{ margin: 0, border: 0, padding: 0, minWidth: 0, opacity: 0.5 }}>
+            {children}
+          </fieldset>
+          {/* Disabled controls swallow pointer events in some browsers: this keeps the hover on the wrapper. */}
+          <span aria-hidden="true" style={{ position: 'absolute', inset: 0 }} />
+        </span>
+      ) : (
+        <span aria-describedby={popoverId} style={{ display: 'inline-flex' }}>
+          {children}
+        </span>
+      )}
+      {/* No gap between the action and the popover, so the pointer can travel to the link. */}
+      <span id={popoverId} hidden={!open} style={{ position: 'absolute', top: '100%', zIndex: 50, paddingTop: 6, ...side }}>
+        <span className={popoverClassName} style={{ display: 'flex', flexDirection: 'column', gap: 4, width: 'max-content', maxWidth: '16rem' }}>
+          <span>{locked ? message : grantLabel}</span>
+          {locked && (
+            <a href={requestUrl!} target="_blank" rel="noopener noreferrer" className={linkClassName}>
+              {linkText}
+            </a>
+          )}
+        </span>
+      </span>
+    </span>
+  )
 }
