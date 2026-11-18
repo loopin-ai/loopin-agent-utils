@@ -6,6 +6,8 @@ from loopin_agent.access.catalogue import catalogue
 
 class Command(BaseCommand):
     help = "Write this agent's permission codes as TypeScript constants, for its frontend."
+    # The system check that this file is current (E002) would otherwise stop the command that brings it up to date.
+    requires_system_checks = []
 
     def add_arguments(self, parser):
         parser.add_argument('--output', help='File to write (UTF-8). Default: the types_file setting; without that, stdout.')

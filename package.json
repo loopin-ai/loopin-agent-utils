@@ -1,6 +1,6 @@
 {
   "name": "loopin-agent-utils",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Frontend kit for Loopin agents. The Python package is loopin_agent.",
   "type": "module",
