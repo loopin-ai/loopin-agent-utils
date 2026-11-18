@@ -62,7 +62,7 @@ class AccessMiddleware:
         if not missing:
             return None
 
-        # Permissions the user does not hold can be covered by one-time grants, but only all or none.
+        # Permissions the user does not hold can be covered by temporary grants, but only all or none.
         uncovered = [code for code in missing if code not in access.grants]
         if uncovered:
             return self.refuse(403, 'permission_denied', 'You do not have permission to do that.',

@@ -9,14 +9,14 @@ The shared kit for Loopin agents (PlanBot and the ones to come). It plugs an age
 **How access works.** Cognito proves who someone is. The access service decides what they may do: it holds companies, roles,
 permissions and approvals. The agent never looks at Cognito or at roles. It forwards the user's token to the service, then
 enforces the answer: *held permissions*, plus *requestable* ones the user may ask their company admin for, plus approved
-one-time *grants*.
+temporary *grants*.
 
 | You want to | You use |
 |---|---|
-| Declare what an API needs | `@requires(...)`, `@signed_in`, `@public` |
+| Declare what an API needs | `@requires(...)`, `@requires_by_method(...)`, `@signed_in`, `@public` |
 | Know who is calling | `request.access` (user, company, role, permissions) |
 | Record who changed what | `@audited`, `audit.action(...)`, `audit.acting_as(...)` |
-| Hide or lock UI | `<Can>`, `usePermissions()`, `<RequestAccess>` |
+| Hide or lock UI | `<Can>`, `useGate()`, `usePermissions()`, `<RequestAccess>` |
 | Test without the service | `stub_access([...])` |
 
 ## Backend setup (once per agent)
@@ -56,6 +56,16 @@ one-time *grants*.
    @signed_in                         # any signed-in user who has this agent
    @public                            # no sign-in at all (health check, webhooks)
    ```
+   A function view that serves several methods and needs something different for each takes one tag that lists them
+   (put it above `@api_view`). A value is a code, a tuple of codes (all needed), or `signed_in` / `public`; **a method you do not
+   list is refused**, and `manage.py check` reports it (`E001`) if the view allows it:
+   ```python
+   @requires_by_method(GET=ORDERS_VIEW, POST=ORDERS_CREATE)
+   @api_view(['GET', 'POST'])
+   def orders(request): ...
+
+   @requires_by_method(GET=signed_in, PUT=SETTINGS_EDIT)      # anyone signed in may read, only editors may write
+   ```
    Several codes in one `@requires` are all required, and at least one is needed. A method's tag wins over the class's, which wins
    over the function's. An unknown code fails at import, so a typo cannot ship. **A view with no tag is refused** (default deny).
 6. **Map the answer onto the agent's own models**, in the agent's code. The kit only sets `request.access` (`user`, `company`,
@@ -80,7 +90,7 @@ React state, never in localStorage or a cookie.
    file stops. If the frontend is in another repo, leave `types_file` unset and run the command with `--output`.
 3. **Wrap the app.** `load` is yours: fetch `GET /api/access/` the way the app already calls its API, with the user's token.
    ```tsx
-   import { AccessProvider, Can, RequestAccess, usePermissions } from 'loopin-agent-utils/frontend'
+   import { AccessProvider, Can, RequestAccess, useGate, usePermissions } from 'loopin-agent-utils/frontend'
 
    <AccessProvider load={() => apiGet<AccessAnswer>('/access/')} dashboardUrl="https://app.loopinai.co" agent="planbot">
      <Can permission={PERMISSIONS.DAY_CLOSE}                       // or an array: all are needed
@@ -94,11 +104,17 @@ React state, never in localStorage or a cookie.
 
 | | |
 |---|---|
-| `can(code)` | true if the user holds the permission **or has a one-time grant** for it |
-| `grant(code)` | `{id, expires_at, uses_left}` for a "one-time access" label, else `null` |
+| `can(code)` | true if the user holds the permission **or has a temporary grant** for it |
+| `grant(code)` | `{id, expires_at, uses_left}` for the access label (see `describeGrant`), else `null` |
 | `requestUrl(code)` | `<dashboardUrl>/requests/new?agent=<agent>&permission=<code>`, or `null` if the user cannot ask for it |
 | `<RequestAccess permission>` | a link to that page (new tab); extra props such as `className` go to the `<a>` |
 | `<Can>` | renders nothing until the first answer arrives, so a locked button never flashes |
+| `denied(body)` | for the JSON body of a failed call: `{permission, requestUrl}` if it is a `permission_denied` refusal (`requestUrl` is `null` if the user cannot ask), else `null`. Use it for a message with a link |
+| `describeGrant(grant)` | `Temporary access · 3 uses left · until 6:00 pm` |
+
+**`useGate(code)`** returns everything one button or page needs, with no styling, so each agent draws it in its own look:
+`state` is `loading`, `allowed`, `grant` (works through a temporary grant), `requestable` (show it locked, with a link to ask) or `denied`
+(nothing to offer); plus `grant`, `grantLabel` (the text above, only in the `grant` state) and `requestUrl` (only in `requestable`).
 
 It asks again when the tab regains focus (at most every 5 seconds), so a user who asked for access in the dashboard sees the approval
 on return, and when the earliest grant runs out, so the screen locks. If loading fails, `error` is set and the last answer is kept.
@@ -140,7 +156,7 @@ sequenceDiagram
 | 403 | `permission_not_declared` | the view has no tag |
 | 503 | `access_unavailable` | the service is unreachable, failing, not set up, or rejected this agent's key |
 
-## One-time access (requests and grants)
+## Temporary access (requests and grants)
 
 A role can list permissions its holders do not have but may ask their company admin for (*requestable*). The user asks in the
 dashboard, an admin approves for a time window and a number of uses (default one use, 8 hours), and the user then holds a **grant**.
@@ -197,7 +213,7 @@ with audit.acting_as('whatsapp:+91...', 'prabhat'):           # work with no sig
   so a deploy stops when the catalogue cannot be published.
 - **Tests:** `with stub_access(['orders.view']):` (from `loopin_agent.access.testing`, also a decorator) makes every request come from
   a user holding exactly those permissions, with no service. Options: `refusal=AccessRefused(403, 'no_role', '...')` makes the service
-  refuse; `requestable=[...]` and `grants=[...]` set requestable codes and one-time grants (spending one always works).
+  refuse; `requestable=[...]` and `grants=[...]` set requestable codes and temporary grants (spending one always works).
 
 ## Good to know
 

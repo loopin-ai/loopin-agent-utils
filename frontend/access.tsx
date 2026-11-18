@@ -17,7 +17,7 @@ import {
   type ReactNode,
 } from 'react'
 
-/** A one-time grant: the permission for a time window and a number of uses. */
+/** A temporary grant: the permission for a time window and a number of uses. */
 export interface Grant {
   id: string
   /** Seconds since 1970. */
@@ -35,7 +35,7 @@ export interface AccessAnswer {
   permissions: string[]
   /** Codes the user does not hold but may ask their company admin for. */
   requestable: string[]
-  /** Approved one-time grants, by code. The action spends one. */
+  /** Approved temporary grants, by code. The action spends one use. */
   grants: Record<string, Grant>
   expires_at: number
 }
@@ -128,6 +128,9 @@ export function AccessProvider({
   )
 }
 
+const requestPage = (dashboardUrl: string, agent: string, code: string) =>
+  `${dashboardUrl.replace(/\/$/, '')}/requests/new?agent=${encodeURIComponent(agent)}&permission=${encodeURIComponent(code)}`
+
 export function usePermissions() {
   const ctx = useContext(AccessContext)
   if (!ctx) throw new Error('usePermissions must be used inside <AccessProvider>')
@@ -135,15 +138,19 @@ export function usePermissions() {
   return {
     ...rest,
     answer,
-    /** True if the user holds the permission or has a one-time grant for it (the action then spends the grant). */
+    /** True if the user holds the permission or has a temporary grant for it (the action then spends a use). */
     can: (code: string) => !!answer && (answer.permissions.includes(code) || code in answer.grants),
-    /** The one-time grant for the code, to show "one-time access", or null. */
+    /** The temporary grant for the code, to show how much access is left (see `describeGrant`), or null. */
     grant: (code: string): Grant | null => answer?.grants[code] ?? null,
     /** The dashboard page to ask for the permission, or null if the user cannot ask for it. */
-    requestUrl: (code: string): string | null =>
-      answer?.requestable.includes(code)
-        ? `${dashboardUrl.replace(/\/$/, '')}/requests/new?agent=${encodeURIComponent(agent)}&permission=${encodeURIComponent(code)}`
-        : null,
+    requestUrl: (code: string): string | null => (answer?.requestable.includes(code) ? requestPage(dashboardUrl, agent, code) : null),
+    /** For the JSON body of a failed API call: if it is this kit's `permission_denied` refusal, the permission that was
+     *  missing and the page to ask for it (null if it cannot be asked for), for a message such as "Ask for access". Else null. */
+    denied: (body: unknown): { permission: string; requestUrl: string | null } | null => {
+      const refusal = body as { code?: unknown; permission?: unknown; requestable?: unknown } | null
+      if (refusal?.code !== 'permission_denied' || typeof refusal.permission !== 'string') return null
+      return { permission: refusal.permission, requestUrl: refusal.requestable === true ? requestPage(dashboardUrl, agent, refusal.permission) : null }
+    },
   }
 }
 
@@ -174,4 +181,27 @@ export function RequestAccess({
       {children}
     </a>
   ) : null
+}
+
+/** How a grant reads on screen, for example "Temporary access · 3 uses left · until 6:00 pm". */
+export function describeGrant(grant: Grant, now = new Date()): string {
+  const until = new Date(grant.expires_at * 1000)
+  const time = { hour: 'numeric', minute: '2-digit' } as const
+  const when = until.toDateString() === now.toDateString() ? until.toLocaleTimeString([], time) : until.toLocaleString([], { day: 'numeric', month: 'short', ...time })
+  return `Temporary access · ${grant.uses_left} use${grant.uses_left === 1 ? '' : 's'} left · until ${when}`
+}
+
+/** `loading` until the first answer; `allowed` (the user holds it); `grant` (it works through a temporary grant);
+ *  `requestable` (locked, but the user may ask for it); `denied` (no way to get it from here). */
+export type GateState = 'loading' | 'allowed' | 'grant' | 'requestable' | 'denied'
+
+/** Everything a button or page needs to show one permission, with no styling: lock it, label it, or link to the
+ *  request page. The agent draws it in its own look. */
+export function useGate(code: string) {
+  const { answer, loading, grant, requestUrl } = usePermissions()
+  const held = !!answer?.permissions.includes(code)
+  const temporary = held ? null : grant(code)
+  const url = held || temporary ? null : requestUrl(code)
+  const state: GateState = loading ? 'loading' : held ? 'allowed' : temporary ? 'grant' : url ? 'requestable' : 'denied'
+  return { state, grant: temporary, grantLabel: temporary && describeGrant(temporary), requestUrl: url }
 }

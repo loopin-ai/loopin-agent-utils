@@ -10,7 +10,7 @@ def stub_access(permissions=(), refusal=None, requestable=(), grants=(), **overr
     """Make the agent behave as if every request came from a user holding `permissions`, with no service
     needed. Use it as `with stub_access([...]):` or as a decorator on a test. Pass `refusal=AccessRefused(...)`
     to make the service refuse instead. `requestable` are codes the user may ask for, and `grants` codes with an
-    approved one-time grant: spending one always works and giving it back does nothing. `user`, `company`, `role`,
+    approved temporary grant: spending one always works and giving it back does nothing. `user`, `company`, `role`,
     `is_company_admin` and `expires_at` can be overridden."""
     access = Access(
         user=overrides.get('user', {'id': 'u1', 'username': 'tester', 'display_name': 'Tester'}),
