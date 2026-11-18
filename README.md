@@ -90,7 +90,7 @@ React state, never in localStorage or a cookie.
    file stops. If the frontend is in another repo, leave `types_file` unset and run the command with `--output`.
 3. **Wrap the app.** `load` is yours: fetch `GET /api/access/` the way the app already calls its API, with the user's token.
    ```tsx
-   import { AccessProvider, Can, RequestAccess, useGate, usePermissions } from 'loopin-agent-utils/frontend'
+   import { AccessProvider, Can, Gate, RequestAccess, useGate, usePermissions } from 'loopin-agent-utils/frontend'
 
    <AccessProvider load={() => apiGet<AccessAnswer>('/access/')} dashboardUrl="https://app.loopinai.co" agent="planbot">
      <Can permission={PERMISSIONS.DAY_CLOSE}                       // or an array: all are needed
@@ -129,9 +129,28 @@ on return, and when the earliest grant runs out, so the screen locks. If loading
 
 1. **Backend:** add `permission('orders.export', 'Export sales orders')`, then tag the new view `@requires(ORDERS_EXPORT)`.
 2. **Regenerate** the frontend codes: `python manage.py generate_permission_types`, and commit the file.
-3. **Frontend:** wrap the new button in `<Can permission={PERMISSIONS.ORDERS_EXPORT} fallback={<RequestAccess .../>}>`.
+3. **Frontend:** wrap the new button in `<Gate permission={PERMISSIONS.ORDERS_EXPORT}>` (or `<Can ... fallback={<RequestAccess .../>}>`); gate a new page's route and menu entry with `useGate`.
 4. **Deploy the backend first.** `publish_permissions` makes the code appear in the service, where staff add it to roles as *held* or *requestable*.
-   Until a role lists it, only company admins with no role (who hold every permission) have it.
+   Until a role lists it, only company admins (who hold every permission) have it. A company admin then adds it to their roles in the
+   dashboard (app.loopinai.co, Management), as *held* or *requestable*; predefined roles are changed by Loopin staff in the service's admin.
+
+## Work that is not an API route
+
+The middleware protects the routes under the prefixes and nothing else. Anything that acts for a person elsewhere (an AI assistant's
+tool calls, a background job started by a request, a webhook acting as someone) must check permissions itself, or it becomes a way
+to do what the user could not do by hand. Keep a table from each action to the permission it needs and test it
+against `request.access.permissions` (PlanBot: `ACTION_PERMISSION` in `integrations/assistant.py`).
+
+## Setting up an agent, end to end
+
+| Where | What |
+|---|---|
+| Access service admin (Loopin staff) | create the **Agent** (key, name, the URL people open it at), generate its **API key** (`ACCESS_AGENT_KEY`), add a **CompanyAgent** for each company that uses it |
+| Dashboard `src/agents.ts` | add the agent with the **same key**, so its card shows on My Agents |
+| The agent's server | set `ACCESS_URL` and `ACCESS_AGENT_KEY`; deploy with `check`, `migrate`, `publish_permissions` |
+| Dashboard (company admin) | create users, build roles from the published permissions, approve access requests |
+
+The agent's own `Company.slug` must equal the service's company slug: that is how `request.access.company` is matched to the agent's data.
 
 ## How a request is checked
 
@@ -221,9 +240,42 @@ with audit.acting_as('whatsapp:+91...', 'prabhat'):           # work with no sig
   a user holding exactly those permissions, with no service. Options: `refusal=AccessRefused(403, 'no_role', '...')` makes the service
   refuse; `requestable=[...]` and `grants=[...]` set requestable codes and temporary grants (spending one always works).
 
+## Claude skill (a Claude Code plugin)
+
+This repo is also a Claude Code **plugin marketplace** (`loopin-ai`) with one plugin, `loopin`, whose skill `agent-kit` teaches Claude how to use
+this kit properly: the access model, the rules that matter and why, the everyday workflow for adding an endpoint, page or button, setting
+up a new agent or adopting the kit in an existing one, deploy order, tests, and a troubleshooting guide.
+
+**Install it** (once per person, in Claude Code):
+```
+/plugin marketplace add loopin-ai/loopin-agent-utils
+/plugin install loopin@loopin-ai
+```
+or in one step: `/plugin install loopin --marketplace loopin-ai/loopin-agent-utils`. From a shell: `claude plugin marketplace add loopin-ai/loopin-agent-utils`
+then `claude plugin install loopin@loopin-ai`. Claude then uses the skill by itself whenever the work touches permissions or access in an agent;
+you can also run it by name as `/loopin:agent-kit`.
+
+- **Private repository:** the clone uses the person's own git credentials, with no prompts. For GitHub, `gh auth login` then `gh auth setup-git` is enough.
+- **A whole agent repo:** run `claude plugin marketplace add loopin-ai/loopin-agent-utils --scope project` in it once and commit the `.claude/settings.json` it writes,
+  so everyone who opens the repo is offered the marketplace. Each person still runs the install.
+- **Updates:** people get a new skill only when the plugin's `version` changes. They run `/plugin marketplace update loopin-ai`, or turn on
+  *Enable auto-update* for the marketplace under **Marketplaces** in `/plugin`.
+
+The plugin lives in `plugins/loopin/` (`.claude-plugin/plugin.json`, `skills/agent-kit/SKILL.md` and its `references/`); the marketplace file is
+`.claude-plugin/marketplace.json`. When you change how the kit works, change the skill in the same commit, and check both with
+`claude plugin validate .`.
+
+## Versions and releasing
+
+Agents use the kit by **git tag**, never by branch. Keep `pyproject.toml`, `package.json` and `plugins/loopin/.claude-plugin/plugin.json` at the same version (the plugin's version is what makes the skill reach people), commit, then
+`git tag vX.Y.Z && git push origin main vX.Y.Z`. Never move a tag that agents may be pinned to; fix forward with a new one.
+To move an agent: change the pin in `requirements.txt` and the tag in `package.json`, refresh `package-lock.json` (check its `resolved`
+hash points at the new tag's commit), `npm ci`, typecheck. Details are in the skill's `references/releasing.md`.
+
 ## Good to know
 
 - A changed role, approval or disabled user can take up to a minute to reach an agent (the cache). The tab-focus refresh in the
   frontend covers the usual "I just asked, now it is approved" case.
-- Roles, and which permissions are held or requestable, are set by Loopin staff in the service's admin for now.
+- Company admins create users, roles (which permissions are held or requestable) and approvals in the dashboard, with no Loopin staff
+  needed. Only the predefined roles are changed by staff in the service's admin. Company admins hold every permission and are never given a role.
 - The agent key is a secret: keep it in the environment, never in git.
