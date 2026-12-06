@@ -8,6 +8,13 @@ A grant is not spent by reading a field: there is no action to spend it on.
 from .catalogue import catalogue
 
 
+def holds(request, code):
+    """The person holds `code`, from their role or an approved temporary grant (which this does not spend).
+    For a yes/no that is not a field: a flag in a response, a branch in a view."""
+    access = getattr(request, 'access', None)
+    return bool(access) and (code in access.permissions or code in (access.grants or {}))
+
+
 class FieldPermissionsMixin:
     """Put it first on a DRF serializer: `class SKUSerializer(FieldPermissionsMixin, ModelSerializer)`, and say
     `field_permissions = {'standardCost': COSTING_VIEW}`. The field is then not on the serializer at all for
@@ -31,9 +38,7 @@ def restrict_fields(data, request, rules):
     `{'price': ORDERS_PRICES}`. Returns a copy without the top-level keys the person may not see; it does
     not look inside nested values. A code that is not in the catalogue raises ValueError."""
     catalogue.requires(*rules.values())
-    access = getattr(request, 'access', None)
-    hidden = {name for name, code in rules.items()
-              if not (access and (code in access.permissions or code in (access.grants or {})))}
+    hidden = {name for name, code in rules.items() if not holds(request, code)}
     if isinstance(data, (list, tuple)):
         return [restrict_fields(item, request, rules) for item in data]
     return {k: v for k, v in data.items() if k not in hidden}

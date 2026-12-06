@@ -151,6 +151,7 @@ restrict_fields(data, request, {'price': COSTING_VIEW})                   # a di
 ```
 
 - A field is shown to a person who holds the permission, or has an approved temporary grant for it. Reading a field does not spend the grant.
+  `holds(request, code)` is that same check as a plain yes/no, for a flag or a branch in a view.
 - For a person without it the field is **not there**: left out of what is returned, and silently ignored in what is sent (no 403).
 - **Without `context={'request': request}` every gated field is dropped**, so a call that forgot it hides data rather than leaking it.
 - A code not in the catalogue fails at import (the mixin) or on first use (`restrict_fields`). `restrict_fields` copies the data and only looks at top-level keys.

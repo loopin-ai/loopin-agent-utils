@@ -11,7 +11,7 @@ if not settings.configured:
 
 from rest_framework import serializers  # noqa: E402
 
-from loopin_agent import FieldPermissionsMixin, permission, restrict_fields  # noqa: E402
+from loopin_agent import FieldPermissionsMixin, holds, permission, restrict_fields  # noqa: E402
 
 COSTING = permission('costing.view', 'View costs')
 
@@ -56,3 +56,8 @@ def test_unknown_code_fails():
         restrict_fields(ROW, who(), {'cost': 'nope.view'})
     with pytest.raises(ValueError):
         type('Bad', (FieldPermissionsMixin, serializers.Serializer), {'field_permissions': {'x': 'nope.view'}})
+
+
+def test_holds_is_yes_no_for_permission_grant_and_nothing():
+    assert holds(who([COSTING]), COSTING) and holds(who(grants=[COSTING]), COSTING)
+    assert not holds(who(), COSTING) and not holds(None, COSTING)

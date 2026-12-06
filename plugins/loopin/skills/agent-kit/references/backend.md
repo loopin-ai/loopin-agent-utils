@@ -179,7 +179,7 @@ PlanBot's `conftest.py` has a `sign_in` fixture built on this.
 
 ## Hiding single fields
 
-`from loopin_agent import FieldPermissionsMixin, restrict_fields`. For a broad endpoint where some fields need their own permission:
+`from loopin_agent import FieldPermissionsMixin, restrict_fields, holds` (`holds(request, code)` is the yes/no). For a broad endpoint where some fields need their own permission:
 `class SKUSerializer(FieldPermissionsMixin, ModelSerializer): field_permissions = {'standardCost': COSTING_VIEW}`, always called with
 `context={'request': request}`; or `restrict_fields(data, request, {'price': COSTING_VIEW})` for a dict or list of dicts.
 The field is absent (not 403) for a person who lacks the permission or a grant; sent values for it are ignored. No request in the
