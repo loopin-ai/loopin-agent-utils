@@ -51,6 +51,9 @@ of its own; most of the work is *declaring what each thing needs*.
    plain middleware runs before DRF and before the kit's). The kit only sets `request.access`.
 8. **Keep the access answer in React state only.** Never copy permissions to localStorage or a cookie.
 9. **Never commit `ACCESS_AGENT_KEY`.** It is a secret; it lives in the server environment.
+10. **Fields only some people may see get their own permission, gated where the response is built** (`FieldPermissionsMixin`
+    on the serializer, or `restrict_fields` on a dict), not a second endpoint and not a hidden control in the frontend.
+    Why: the frontend hides nothing, the data still arrives. Always pass `context={'request': request}`; gate derived values too.
 
 ## Which workflow?
 

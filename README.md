@@ -134,6 +134,29 @@ on return, and when the earliest grant runs out, so the screen locks. If loading
    Until a role lists it, only company admins (who hold every permission) have it. A company admin then adds it to their roles in the
    dashboard (app.loopinai.co, Management), as *held* or *requestable*; predefined roles are changed by Loopin staff in the service's admin.
 
+## Hiding single fields of a response
+
+`@requires` decides who may call a view. When one broad endpoint serves everyone but a few fields (costs, prices) are for some
+people only, give those fields their own permission and gate them where the response is built, rather than writing a second endpoint:
+
+```python
+from loopin_agent import FieldPermissionsMixin, restrict_fields
+
+class SKUSerializer(FieldPermissionsMixin, serializers.ModelSerializer):      # the mixin goes first
+    field_permissions = {'standardCost': COSTING_VIEW, 'listPrice': COSTING_VIEW}
+
+SKUSerializer(qs, many=True, context={'request': request}).data           # the request is required
+
+restrict_fields(data, request, {'price': COSTING_VIEW})                   # a dict or a list of dicts, not a serializer
+```
+
+- A field is shown to a person who holds the permission, or has an approved temporary grant for it. Reading a field does not spend the grant.
+- For a person without it the field is **not there**: left out of what is returned, and silently ignored in what is sent (no 403).
+- **Without `context={'request': request}` every gated field is dropped**, so a call that forgot it hides data rather than leaking it.
+- A code not in the catalogue fails at import (the mixin) or on first use (`restrict_fields`). `restrict_fields` copies the data and only looks at top-level keys.
+- Gate what is *derived* from a hidden field too (a total, a margin), and the other routes to the same data (reports, assistant, exports): the kit cannot see those.
+- In the frontend a missing field is `undefined`; show nothing for it, not `0`.
+
 ## Work that is not an API route
 
 The middleware protects the routes under the prefixes and nothing else. Anything that acts for a person elsewhere (an AI assistant's
