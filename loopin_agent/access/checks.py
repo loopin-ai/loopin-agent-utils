@@ -33,9 +33,11 @@ def routes_declare_permissions(app_configs, **kwargs):
                                       hint='Tag it with @requires(...), @signed_in or @public.', id='loopin_agent.E001'))
             else:
                 used.update(rule.codes)
-    unused = sorted(set(catalogue.permissions) - used)
+    unused = sorted(set(catalogue.permissions) - used - catalogue.in_code)
     if unused:
-        problems.append(Warning(f'No route uses these permissions: {", ".join(unused)}', id='loopin_agent.W001'))
+        problems.append(Warning(f'No route or serializer field uses these permissions: {", ".join(unused)}',
+                                hint='Use it, remove it, or if a view checks it with holds() say permission(..., in_code=True).',
+                                id='loopin_agent.W001'))
     return problems
 
 

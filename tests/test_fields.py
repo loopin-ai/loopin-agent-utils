@@ -61,3 +61,11 @@ def test_unknown_code_fails():
 def test_holds_is_yes_no_for_permission_grant_and_nothing():
     assert holds(who([COSTING]), COSTING) and holds(who(grants=[COSTING]), COSTING)
     assert not holds(who(), COSTING) and not holds(None, COSTING)
+
+
+def test_field_and_in_code_permissions_count_as_used():
+    from loopin_agent.access.catalogue import catalogue
+    flag = permission('flag.view', 'See a flag', in_code=True)
+    assert COSTING in catalogue.in_code          # from Part's field_permissions
+    assert flag in catalogue.in_code
+    assert permission('other.view', 'Other') not in catalogue.in_code

@@ -78,13 +78,17 @@ class PermissionCatalogue:
 
     def __init__(self):
         self.permissions = {}  # code -> (name, description)
+        self.in_code = set()   # codes checked inside a view or serializer, not on a route (see W001)
 
-    def add(self, code, name, description=''):
-        """Register a permission and return its code, for use in @requires."""
+    def add(self, code, name, description='', in_code=False):
+        """Register a permission and return its code, for use in @requires. `in_code=True` says it is checked
+        with `holds()` inside a view rather than on a route, so the W001 check does not report it unused."""
         if not self.CODE.match(code):
             raise ValueError(f'"{code}" is not a valid permission code, like orders.edit')
         if self.permissions.setdefault(code, (name, description)) != (name, description):
             raise ValueError(f'"{code}" is already registered with a different name or description')
+        if in_code:
+            self.in_code.add(code)
         return code
 
     def requires(self, *codes):

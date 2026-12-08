@@ -152,6 +152,7 @@ restrict_fields(data, request, {'price': COSTING_VIEW})                   # a di
 
 - A field is shown to a person who holds the permission, or has an approved temporary grant for it. Reading a field does not spend the grant.
   `holds(request, code)` is that same check as a plain yes/no, for a flag or a branch in a view.
+  A code checked only that way is declared `permission(..., in_code=True)`, so `W001` does not report it unused.
 - For a person without it the field is **not there**: left out of what is returned, and silently ignored in what is sent (no 403).
 - **Without `context={'request': request}` every gated field is dropped**, so a call that forgot it hides data rather than leaking it.
 - A code not in the catalogue fails at import (the mixin) or on first use (`restrict_fields`). `restrict_fields` copies the data and only looks at top-level keys.
@@ -256,7 +257,7 @@ with audit.acting_as('whatsapp:+91...', 'prabhat'):           # work with no sig
 
 - **`python manage.py check`** (run it in the deploy):
   `E001` a route under the protected prefixes has no tag; `E002` the frontend constants file is missing or stale (only with `types_file`);
-  `W001` a catalogue entry nothing uses.
+  `W001` a catalogue entry no route (`@requires`) and no serializer field (`field_permissions`) uses, and not declared `in_code=True`.
 - **`python manage.py publish_permissions`** sends the catalogue to the service: new codes are created, names updated, returning
   codes reactivated, and codes no longer listed are **disabled** (never deleted). It prints what changed and exits non-zero on failure,
   so a deploy stops when the catalogue cannot be published.

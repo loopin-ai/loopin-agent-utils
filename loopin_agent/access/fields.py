@@ -28,6 +28,7 @@ class FieldPermissionsMixin:
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
         catalogue.requires(*cls.field_permissions.values())
+        catalogue.in_code.update(cls.field_permissions.values())
 
     def get_fields(self):
         return restrict_fields(super().get_fields(), self.context.get('request'), self.field_permissions)

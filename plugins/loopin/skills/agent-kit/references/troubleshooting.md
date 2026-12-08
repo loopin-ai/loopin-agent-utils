@@ -9,7 +9,7 @@ not set up for this agent, or the one-minute cache.
 | `loopin_agent.E001 GET /api/x declares no permission` | A route under the prefixes has no tag for that method. Add `@requires(...)`, `@signed_in`, `@public` or `@requires_by_method(...)`. For a function view that serves several methods, list every method. |
 | `loopin_agent.E002 ... is missing / out of date` | The frontend constants file does not match the catalogue. Run `python manage.py generate_permission_types` and commit it. |
 | `E002` with a name clash | Two codes make the same constant name (`a_b.c` and `a.b_c`). Rename one. |
-| `loopin_agent.W001 No route uses these permissions` | A catalogue entry is unused. Tag a route with it, or remove it (removing disables it in the service on the next publish). |
+| `loopin_agent.W001 No route or serializer field uses these permissions` | A catalogue entry is unused. Tag a route with it, gate a field with it, or remove it (removing disables it in the service on the next publish). If a view checks it with `holds()`, declare it `permission(..., in_code=True)`. |
 
 ## From the API
 | Response | Meaning |
