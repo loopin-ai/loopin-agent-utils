@@ -2,7 +2,7 @@
 import hashlib
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import requests
 from django.core.cache import cache
@@ -36,6 +36,9 @@ class Access:
     expires_at: int
     requestable: frozenset
     grants: dict
+    # The company's features in effect and its settings; empty from a service older than features.
+    features: frozenset = frozenset()
+    settings: dict = field(default_factory=dict)
 
 
 class AccessClient:
@@ -74,7 +77,8 @@ class AccessClient:
                 access = Access(user=body['user'], company=body['company'], role=body['role'],
                                 permissions=frozenset(body['permissions']),
                                 is_company_admin=body['is_company_admin'], expires_at=int(body['expires_at']),
-                                requestable=frozenset(body['requestable']), grants=body['grants'])
+                                requestable=frozenset(body['requestable']), grants=body['grants'],
+                                features=frozenset(body.get('features', ())), settings=dict(body.get('settings', {})))
             except (KeyError, TypeError, ValueError):
                 logger.error('The access service answered 200 with a body that is not an access answer')
                 raise AccessUnavailable('The access service gave an unexpected answer.')
@@ -93,11 +97,17 @@ class AccessClient:
         """Give back a use spent by `consume`, when the action failed. Never retried: a repeat could give two back."""
         return self._post('access/release', token, {'id': grant_id})
 
-    def publish(self, permissions):
-        """Send the agent's permission catalogue, a dict of code -> (name, description), to the access
-        service and return its summary: the codes it created, updated, reactivated and disabled."""
-        body = {'permissions': [{'code': code, 'name': name, 'description': description}
-                                for code, (name, description) in sorted(permissions.items())]}
+    def publish(self, catalogue):
+        """Send the agent's catalogue to the access service and return its summary: the codes it created, updated,
+        reactivated and disabled (and the same for features and settings). Features, settings and which feature each
+        permission belongs to are sent only by an agent that registers any, so the service leaves them alone otherwise."""
+        body = {'permissions': [{'code': code, 'name': name, 'description': description, **({'feature': feature} if feature else {})}
+                                for code, (name, description, feature) in sorted(catalogue.permissions.items())]}
+        if catalogue.features or catalogue.settings:
+            body['features'] = [{'key': key, 'name': name, 'description': description, 'requires': list(requires)}
+                                for key, (name, description, requires) in sorted(catalogue.features.items())]
+            body['settings'] = [{'key': key, 'name': name, 'description': description, 'choices': list(choices),
+                                 'default': default} for key, (name, description, choices, default) in sorted(catalogue.settings.items())]
         try:
             response = self.session.put(f'{self.url}/api/v1/agents/permissions', json=body,
                                         headers={'X-Agent-Key': self.agent_key}, timeout=10)

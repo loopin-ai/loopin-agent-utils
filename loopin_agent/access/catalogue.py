@@ -1,4 +1,4 @@
-"""An agent's permissions and the rules that say what each view needs."""
+"""An agent's permissions, features and settings, and the rules that say what each view needs."""
 import re
 
 
@@ -20,7 +20,7 @@ class Rule:
         return self
 
     @staticmethod
-    def of(view_func, method):
+    def of(view_func, method, tag='loopin_rule'):
         """The rule that applies to a request, or None if the view is untagged (or, for a rule that differs by method,
         has none for this method). Django hands over only the resolved view function, so look where a tag can sit: the
         method of a class-based view (or the viewset action), else the class, else the function itself (which is also
@@ -34,7 +34,7 @@ class Rule:
             action = (getattr(view_func, 'actions', None) or {}).get(action, action)
             candidates = [getattr(cls, action, None), cls, view_func]
         for candidate in candidates:
-            rule = getattr(candidate, 'loopin_rule', None)
+            rule = getattr(candidate, tag, None)
             if rule is not None:
                 return rule.resolve(method.upper())
         return None
@@ -58,6 +58,20 @@ class Requires(Rule):
         self.codes = codes
 
 
+class RequiresFeatures(Rule):
+    """Needs every one of these features in effect for the user's company, else 403 `feature_off`. It goes with the
+    view's permission tag (@requires, @signed_in), not instead of it. Made by `requires_feature`."""
+
+    def __init__(self, keys):
+        if not keys:
+            raise ValueError('requires_feature needs at least one feature key')
+        self.features = keys
+
+    def __call__(self, view):
+        view.loopin_features = self
+        return view
+
+
 class ByMethod(Rule):
     """A view that needs a different rule for each HTTP method, such as GET to read and POST to create. A method that is
     not listed is refused. Made by `requires_by_method`."""
@@ -72,24 +86,58 @@ class ByMethod(Rule):
 
 
 class PermissionCatalogue:
-    """Each agent lists its permissions once, in its own permissions.py, with `add`."""
+    """Each agent lists its permissions once, in its own permissions.py, with `add_permission`, and the features and
+    settings a company may have with `add_feature` and `add_setting`."""
 
     CODE = re.compile(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$')
+    KEY = re.compile(r'^[a-z][a-z0-9_]*$')
 
     def __init__(self):
-        self.permissions = {}  # code -> (name, description)
+        self.permissions = {}  # code -> (name, description, key of the feature it belongs to or None)
         self.in_code = set()   # codes checked inside a view or serializer, not on a route (see W001)
+        self.features = {}     # key -> (name, description, keys of the features it requires)
+        self.settings = {}     # key -> (name, description, choices, default)
 
-    def add(self, code, name, description='', in_code=False):
+    def add_permission(self, code, name, description='', in_code=False, feature=None):
         """Register a permission and return its code, for use in @requires. `in_code=True` says it is checked
-        with `holds()` inside a view rather than on a route, so the W001 check does not report it unused."""
+        with `holds()` inside a view rather than on a route, so the W001 check does not report it unused.
+        `feature`: it belongs to that feature, and nobody holds it in a company where the feature is off."""
         if not self.CODE.match(code):
             raise ValueError(f'"{code}" is not a valid permission code, like orders.edit')
-        if self.permissions.setdefault(code, (name, description)) != (name, description):
-            raise ValueError(f'"{code}" is already registered with a different name or description')
+        if feature is not None and feature not in self.features:
+            raise ValueError(f'Not a registered feature: {feature}')
+        if self.permissions.setdefault(code, (name, description, feature)) != (name, description, feature):
+            raise ValueError(f'"{code}" is already registered with a different name, description or feature')
         if in_code:
             self.in_code.add(code)
         return code
+
+    def add_feature(self, key, name, description='', requires=()):
+        """Register a feature a company may have or not, and return its key. It is in effect only with every feature
+        it `requires`, which must be registered before it (so none can need itself)."""
+        if not self.KEY.match(key):
+            raise ValueError(f'"{key}" is not a valid feature key, like deflashing_planning')
+        if unknown := sorted(set(requires) - self.features.keys()):
+            raise ValueError(f'Not a registered feature: {", ".join(unknown)}')
+        if self.features.setdefault(key, (name, description, tuple(requires))) != (name, description, tuple(requires)):
+            raise ValueError(f'"{key}" is already registered differently')
+        return key
+
+    def add_setting(self, key, name, choices, default, description=''):
+        """Register a choice each company makes, such as which planner it uses, and return its key. A company that
+        has not made it gets `default`."""
+        if not self.KEY.match(key) or default not in choices:
+            raise ValueError(f'"{key}" needs a key like planner, and a default that is one of its choices')
+        if self.settings.setdefault(key, (name, description, tuple(choices), default)) != (name, description, tuple(choices), default):
+            raise ValueError(f'"{key}" is already registered differently')
+        return key
+
+    def requires_feature(self, *keys):
+        """A tag for a view that needs all of these features (as well as its permission tag). An unknown key fails at
+        import, so a typo cannot ship."""
+        if unknown := sorted(set(keys) - self.features.keys()):
+            raise ValueError(f'Not a registered feature: {", ".join(unknown)}')
+        return RequiresFeatures(keys)
 
     def requires(self, *codes):
         """A rule needing all of these permissions. An unknown code fails at import, so a typo cannot ship."""
@@ -122,9 +170,11 @@ class PermissionCatalogue:
             if name in names:
                 raise ValueError(f'"{names[name]}" and "{code}" would both be called {name}. Rename one.')
             names[name] = code
+        features = ['', 'export const FEATURES = {', *(f"  {key.upper()}: '{key}'," for key in sorted(self.features)),
+                    '} as const', '', 'export type FeatureKey = (typeof FEATURES)[keyof typeof FEATURES]'] if self.features else []
         return '\n'.join(['// Generated by `manage.py generate_permission_types`. Do not edit.',
                           'export const PERMISSIONS = {', *(f"  {name}: '{code}'," for name, code in names.items()), '} as const', '',
-                          'export type PermissionCode = (typeof PERMISSIONS)[keyof typeof PERMISSIONS]', ''])
+                          'export type PermissionCode = (typeof PERMISSIONS)[keyof typeof PERMISSIONS]', *features, ''])
 
 
 catalogue = PermissionCatalogue()

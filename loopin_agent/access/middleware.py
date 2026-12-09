@@ -6,6 +6,7 @@ from django.http import JsonResponse
 
 from .catalogue import Rule
 from .client import AccessClient, AccessRefused, AccessUnavailable
+from .fields import current_access
 
 logger = logging.getLogger(__name__)
 
@@ -13,7 +14,8 @@ logger = logging.getLogger(__name__)
 class AccessMiddleware:
     """Default deny: an untagged view under the prefixes is refused. For a tagged one it asks the
     access service (through the client's cache), sets `request.access`, and lets the request through
-    only if the user holds every permission the view needs.
+    only if the user's company has every feature the view needs (@requires_feature) and the user holds
+    every permission it needs.
 
     Put it after the CORS middleware, which answers preflight requests before they get here."""
 
@@ -23,7 +25,11 @@ class AccessMiddleware:
         self.client = AccessClient(self.conf['URL'], self.conf['AGENT_KEY'])
 
     def __call__(self, request):
-        response = self.get_response(request)
+        token = current_access.set(None)  # has_feature and setting_value read this request's answer
+        try:
+            response = self.get_response(request)
+        finally:
+            current_access.reset(token)
         if response.status_code >= 400:
             # The action did not happen, so give back any grant use spent for it.
             for token, grant_id in getattr(request, 'loopin_spent', ()):
@@ -53,10 +59,16 @@ class AccessMiddleware:
         try:
             access = self.client.get_access(parts[1])
             request.access = access
+            current_access.set(access)
         except AccessRefused as e:
             return self.refuse(e.status, e.code, e.detail)
         except AccessUnavailable as e:
             return self.refuse(503, 'access_unavailable', str(e))
+
+        needs = Rule.of(view_func, request.method, 'loopin_features')
+        off = [key for key in (needs.features if needs else ()) if key not in access.features]
+        if off:
+            return self.refuse(403, 'feature_off', 'Your company does not have this.', feature=off[0])
 
         missing = [code for code in rule.codes if code not in access.permissions]
         if not missing:

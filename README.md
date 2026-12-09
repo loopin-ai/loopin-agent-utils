@@ -159,6 +159,32 @@ restrict_fields(data, request, {'price': COSTING_VIEW})                   # a di
 - Gate what is *derived* from a hidden field too (a total, a margin), and the other routes to the same data (reports, assistant, exports): the kit cannot see those.
 - In the frontend a missing field is `undefined`; show nothing for it, not `0`.
 
+## Features and settings: what a company has
+
+A **permission** is what a person may do; a **feature** is what their company has (deflashing, OEE, SAP sync), the same for
+everyone in it; a **setting** is a choice the company makes (which planner it uses). Loopin staff set each company's
+features and settings in the access service's admin: a **plan** lists features, and each company can switch single
+ones on or off. Declare them in `permissions.py`, before the permissions that belong to them:
+
+```python
+DEFLASHING = feature('deflashing', 'Deflashing')
+OEE = feature('oee', 'OEE and plan adherence', requires=[DEFLASHING])   # what it needs comes first
+PLANNER = setting('planner', 'Planner', choices=['standard', 'talbros'], default='standard')
+CLOSE_DEFLASHING = permission('close.deflashing', 'Fill in deflashing', feature=DEFLASHING)
+```
+
+- A feature is **in effect** only when it is on and everything it `requires` is too. A permission with `feature=` is held by
+  nobody in a company where that feature is not in effect; roles keep it, so it comes back when the feature does.
+- **Routes:** `@requires_feature(OEE)` above the permission tag: refused with 403 `{"code": "feature_off", "feature": ...}`.
+- **Fields:** `field_features = {'platenLengthMm': MOULD_FIT}` on a `FieldPermissionsMixin` serializer, like `field_permissions`.
+- **Logic:** `has_feature(DEFLASHING)` and `setting_value(PLANNER)` answer for the company of the request being served,
+  anywhere in the code it runs. Business rules read these, never a person's permissions. Outside a request (a background job
+  started by one) they raise `LookupError`: run the job inside `using_features(features, settings)`, with the values the
+  starting request had (`request.access.features`, `request.access.settings`).
+- `publish_permissions` sends features and settings too, and each new feature starts in **no** plan: add it to the plans
+  before deploying code that reads it. An agent that declares none publishes exactly as before.
+- Typos fail at import. `generate_permission_types` also writes `FEATURES`. Tests: `stub_access(features=[...], settings={...})`.
+
 ## Work that is not an API route
 
 The middleware protects the routes under the prefixes and nothing else. Anything that acts for a person elsewhere (an AI assistant's

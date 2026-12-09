@@ -15,7 +15,7 @@ class Command(BaseCommand):
         if not catalogue.permissions:
             raise CommandError(f'No permissions are registered: is {conf["PERMISSIONS"]} the right module?')
         try:
-            result = AccessClient(conf['URL'], conf['AGENT_KEY']).publish(catalogue.permissions)
+            result = AccessClient(conf['URL'], conf['AGENT_KEY']).publish(catalogue)
         except PublishError as e:
             raise CommandError(str(e))
         for action, codes in result.items():

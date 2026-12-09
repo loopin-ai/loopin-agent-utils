@@ -72,9 +72,17 @@ Use it for things `Gate` does not fit: a whole page, a menu item, a tab, a card.
 `Can` renders nothing until the first answer. `RequestAccess` renders a link only if the user may ask. Prefer `Gate`
 for buttons; `Can` is for show/hide of larger blocks.
 
+## `Feature` - what the company has
+
+```tsx
+<Feature feature={FEATURES.DEFLASHING}>…</Feature>       {/* an array: all are needed */}
+```
+Shows nothing until the first answer. `usePermissions().hasFeature(key)` and `.setting(key)` are the same as values. A
+route refused because the company lacks the feature answers 403 with `code: 'feature_off'`.
+
 ## `usePermissions()`
 
-`{ can(code), grant(code), requestUrl(code), denied(body), answer, loading, error, refresh }`.
+`{ can(code), hasFeature(key), setting(key), grant(code), requestUrl(code), denied(body), answer, loading, error, refresh }`.
 - `can(code)` is true for held permissions **and** grants. It does not tell you whether a locked state should show.
 - `requestUrl(code)` is `<dashboardUrl>/requests/new?agent=<agent>&permission=<code>` or `null` if they cannot ask.
 - `denied(body)` takes the JSON body of a failed call and returns `{permission, requestUrl}` when it is this kit's

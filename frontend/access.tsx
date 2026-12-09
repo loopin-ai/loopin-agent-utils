@@ -39,6 +39,10 @@ export interface AccessAnswer {
   /** Approved temporary grants, by code. The action spends one use. */
   grants: Record<string, Grant>
   expires_at: number
+  /** The company's features in effect (absent from an agent older than features). */
+  features?: string[]
+  /** The company's value of each setting, such as `{ planner: 'talbros' }`. */
+  settings?: Record<string, string>
 }
 
 interface AccessContextValue {
@@ -141,6 +145,10 @@ export function usePermissions() {
     answer,
     /** True if the user holds the permission or has a temporary grant for it (the action then spends a use). */
     can: (code: string) => !!answer && (answer.permissions.includes(code) || code in answer.grants),
+    /** True if the user's company has the feature in effect. */
+    hasFeature: (key: string) => !!answer?.features?.includes(key),
+    /** The company's value of a setting, or undefined before the answer has loaded. */
+    setting: (key: string): string | undefined => answer?.settings?.[key],
     /** The temporary grant for the code, to show how much access is left (see `describeGrant`), or null. */
     grant: (code: string): Grant | null => answer?.grants[code] ?? null,
     /** The dashboard page to ask for the permission, or null if the user cannot ask for it. */
@@ -168,6 +176,22 @@ export function Can({
   const { can, loading } = usePermissions()
   if (loading) return null
   return <>{[permission].flat().every((code) => can(code)) ? children : fallback}</>
+}
+
+/** Shows `children` if the user's company has every one of `feature`, else `fallback`. Shows nothing until the answer has
+ *  loaded. */
+export function Feature({
+  feature,
+  fallback = null,
+  children,
+}: {
+  feature: string | string[]
+  fallback?: ReactNode
+  children: ReactNode
+}) {
+  const { hasFeature, loading } = usePermissions()
+  if (loading) return null
+  return <>{[feature].flat().every((key) => hasFeature(key)) ? children : fallback}</>
 }
 
 /** A link to the dashboard page to ask for `permission`. Shows nothing if the user cannot ask for it. */

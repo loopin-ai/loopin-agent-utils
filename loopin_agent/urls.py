@@ -18,7 +18,8 @@ def access(request):
     a = request.access
     return JsonResponse({'user': a.user, 'company': a.company, 'role': a.role, 'is_company_admin': a.is_company_admin,
                          'permissions': sorted(a.permissions), 'requestable': sorted(a.requestable),
-                         'grants': a.grants, 'expires_at': a.expires_at})
+                         'grants': a.grants, 'expires_at': a.expires_at,
+                         'features': sorted(a.features), 'settings': a.settings})
 
 
 urlpatterns = [
