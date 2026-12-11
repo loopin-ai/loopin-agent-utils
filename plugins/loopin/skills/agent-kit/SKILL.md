@@ -96,8 +96,9 @@ Do these in order; each step exists because a later one depends on it.
    changes data through `QuerySet.update` or `bulk_create` (no signals), call `audit.action(...)`.
 4. **Run the checks** (from the backend, with the agent's virtualenv):
    `python manage.py check` - it must show no `E001`/`E002`. A `W001` means a catalogue entry no route and no
-   `field_permissions` uses: wire it up or remove it. A permission checked only with `holds()` inside a view is
-   declared `permission(..., in_code=True)`.
+   `field_permissions` uses: wire it up or remove it. A permission checked only with `holds()` or `spend()` inside a
+   view is declared `permission(..., in_code=True)`. `holds()` never spends a grant; for an action that needs a code
+   only sometimes, `spend(request, code)` spends one use (given back if the response is an error).
 5. **Regenerate the frontend codes:** `python manage.py generate_permission_types`, then commit the file
    it wrote (PlanBot: `frontend/src/permissions.ts`). Do not edit it by hand.
 6. **Frontend: draw it by what the user may do.** Use the agent's wrapper around `Gate` for a button, and

@@ -59,6 +59,7 @@ class AccessMiddleware:
         try:
             access = self.client.get_access(parts[1])
             request.access = access
+            request.loopin_client = self.client  # for spend()
             current_access.set(access)
         except AccessRefused as e:
             return self.refuse(e.status, e.code, e.detail)

@@ -151,7 +151,8 @@ restrict_fields(data, request, {'price': COSTING_VIEW})                   # a di
 ```
 
 - A field is shown to a person who holds the permission, or has an approved temporary grant for it. Reading a field does not spend the grant.
-  `holds(request, code)` is that same check as a plain yes/no, for a flag or a branch in a view.
+  `holds(request, code)` is that same check as a plain yes/no, for a flag or a branch in a view. It never spends a grant:
+  for an action, use `spend(request, code)` (see Temporary access).
   A code checked only that way is declared `permission(..., in_code=True)`, so `W001` does not report it unused.
 - For a person without it the field is **not there**: left out of what is returned, and silently ignored in what is sent (no 403).
 - **Without `context={'request': request}` every gated field is dropped**, so a call that forgot it hides data rather than leaking it.
@@ -244,6 +245,10 @@ A grant is not in `permissions`. The middleware spends it:
 2. If the response is then 400 or higher (the action failed), it calls `POST /access/release` to give the use back. A 2xx or 3xx keeps it spent.
 3. Neither call is retried, because a repeat could spend or give back twice, so a lost call fails safe. If the service cannot be reached,
    the request is refused with 503. A failed release is logged and never changes the response.
+
+A permission an action needs only sometimes cannot be on the route (every call would need it). The view checks it with
+`spend(request, code)` where it decides the action needs it: True when the role holds it, or after spending one use of a grant
+for it, which is given back like the middleware's if the response is an error; False otherwise. Call it once per action.
 
 Grants are spent on **any** HTTP method, so grant write permissions, not reads. Only the response status counts: work that fails
 later in a background thread has already used the grant.

@@ -1,5 +1,6 @@
 """Field-level permissions: python -m pytest tests (needs Django and djangorestframework)."""
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import django
 import pytest
@@ -9,9 +10,14 @@ if not settings.configured:
     settings.configure(INSTALLED_APPS=[])
     django.setup()
 
+from django.http import JsonResponse  # noqa: E402
+from django.test import RequestFactory, override_settings  # noqa: E402
 from rest_framework import serializers  # noqa: E402
 
-from loopin_agent import FieldPermissionsMixin, holds, permission, restrict_fields  # noqa: E402
+from loopin_agent import FieldPermissionsMixin, holds, permission, restrict_fields, signed_in, spend  # noqa: E402
+from loopin_agent.access.client import AccessClient  # noqa: E402
+from loopin_agent.access.middleware import AccessMiddleware  # noqa: E402
+from loopin_agent.access.testing import stub_access  # noqa: E402
 
 COSTING = permission('costing.view', 'View costs')
 
@@ -69,3 +75,25 @@ def test_field_and_in_code_permissions_count_as_used():
     assert COSTING in catalogue.in_code          # from Part's field_permissions
     assert flag in catalogue.in_code
     assert permission('other.view', 'Other') not in catalogue.in_code
+
+
+@override_settings(
+    LOOPIN_AGENT={'URL': 'http://access.test', 'AGENT_KEY': 'k', 'PREFIXES': ['/api/']})
+def test_spend_uses_a_grant_only_when_the_role_lacks_the_code_and_gives_it_back_on_an_error():
+    @signed_in
+    def view(request):
+        ok = spend(request, COSTING)
+        return JsonResponse({'ok': ok, 'spent': len(getattr(request, 'loopin_spent', []))},
+                            status=200 if request.GET.get('fail') is None else 400)
+
+    middleware = AccessMiddleware(lambda request: middleware.process_view(request, view, (), {}) or view(request))
+    call = lambda query='': middleware(RequestFactory().get(f'/api/x/{query}', HTTP_AUTHORIZATION='Bearer t'))  # noqa: E731
+    with stub_access([COSTING]):
+        assert call().content == b'{"ok": true, "spent": 0}'          # the role gives it: nothing spent
+    with stub_access():
+        assert call().content == b'{"ok": false, "spent": 0}'         # neither
+    with stub_access(grants=[COSTING]), patch.object(AccessClient, 'release') as release:
+        assert call().content == b'{"ok": true, "spent": 1}'          # the grant is used
+        release.assert_not_called()
+        call('?fail=1')
+        release.assert_called_once_with('t', f'grant-{COSTING}')     # the action failed: given back

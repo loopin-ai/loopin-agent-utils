@@ -11,6 +11,7 @@ from contextvars import ContextVar
 from types import SimpleNamespace
 
 from .catalogue import catalogue
+from .client import AccessRefused
 
 # The Access of the request being served (set by the middleware), or what `using_features` gives.
 current_access = ContextVar('loopin_access', default=None)
@@ -21,6 +22,28 @@ def holds(request, code):
     For a yes/no that is not a field: a flag in a response, a branch in a view."""
     access = getattr(request, 'access', None)
     return bool(access) and (code in access.permissions or code in (access.grants or {}))
+
+
+def spend(request, code):
+    """The person may do `code` now: from their role, or by spending one use of an approved grant for it. For a
+    permission an action needs only sometimes, so it cannot be on the route (`@requires` spends those itself): call it
+    once, where the view decides the action needs `code`. A use spent here is given back if the response is an error
+    (400 or more), as the middleware does. False when there is neither, or the grant is used up meanwhile; raises
+    AccessUnavailable when the service cannot be reached."""
+    access = getattr(request, 'access', None)
+    if not access:
+        return False
+    if code in access.permissions:
+        return True
+    if code not in (access.grants or {}):
+        return False
+    token = request.META.get('HTTP_AUTHORIZATION', '').split()[-1]
+    try:
+        grant = request.loopin_client.consume(token, code)
+    except AccessRefused:
+        return False
+    request.loopin_spent = [*getattr(request, 'loopin_spent', []), (token, grant['id'])]
+    return True
 
 
 def has_feature(key):
