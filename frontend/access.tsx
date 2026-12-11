@@ -15,8 +15,10 @@ import {
   useRef,
   useState,
   type AnchorHTMLAttributes,
+  type CSSProperties,
   type ReactNode,
 } from 'react'
+import { createPortal } from 'react-dom'
 
 /** A temporary grant: the permission for a time window and a number of uses. */
 export interface Grant {
@@ -237,8 +239,10 @@ export function useGate(code: string) {
  * (`grant`); locked in place, with a popover that explains and links to the request page (`requestable`); or
  * not at all.
  *
- * Nothing moves: the action keeps its own place and size, and the popover floats under it. Pass classes for the
- * popover, the link and the note; with none they are unstyled.
+ * Nothing moves: the action keeps its own place and size, and the popover floats under it (over it when there is no
+ * room below). It is drawn on the page, not inside the action's parent, so a dialog or table that scrolls does not
+ * clip it; it closes when anything scrolls. Pass classes for the popover, the link and the note; with none they are
+ * unstyled.
  */
 export function Gate({
   permission,
@@ -259,23 +263,50 @@ export function Gate({
   linkClassName?: string
 }) {
   const { state, grantLabel, requestUrl } = useGate(permission)
-  const [open, setOpen] = useState(false)
+  const [at, setAt] = useState<CSSProperties | null>(null)
+  const action = useRef<HTMLSpanElement>(null)
+  const popover = useRef<HTMLSpanElement>(null)
   const popoverId = useId()
+  useEffect(() => {
+    if (!at) return
+    // Placed from where the action was when it opened, so it closes if anything moves.
+    const close = () => setAt(null)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
+    return () => {
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', close)
+    }
+  }, [at])
   if (state === 'allowed') return <>{children}</>
   if (state !== 'grant' && state !== 'requestable') return null
   const locked = state === 'requestable'
-  const side = align === 'start' ? { left: 0 } : align === 'end' ? { right: 0 } : { left: '50%', transform: 'translateX(-50%)' }
+  const show = () => {
+    const r = action.current?.getBoundingClientRect()
+    if (!r) return
+    // Under the action, or over it when there is little room below. No gap between them, so the pointer can
+    // travel to the link (the padding is on the popover's side).
+    const below = window.innerHeight - r.bottom > 120 || r.top < 120
+    setAt({
+      ...(below ? { top: r.bottom, paddingTop: 6 } : { bottom: window.innerHeight - r.top, paddingBottom: 6 }),
+      ...(align === 'start' ? { left: r.left } : align === 'end' ? { right: window.innerWidth - r.right }
+        : { left: r.left + r.width / 2, transform: 'translateX(-50%)' }),
+    })
+  }
   return (
     <span
+      ref={action}
       style={{ position: 'relative', display: 'inline-flex' }}
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-      onFocus={() => setOpen(true)}
+      // The popover is drawn elsewhere on the page but is inside this in React, so moving onto it is no leave.
+      onMouseEnter={show}
+      onMouseLeave={() => setAt(null)}
+      onFocus={show}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false)
+        const to = e.relatedTarget as Node | null
+        if (!e.currentTarget.contains(to) && !popover.current?.contains(to)) setAt(null)
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') setOpen(false)
+        if (e.key === 'Escape') setAt(null)
       }}
     >
       {locked ? (
@@ -292,17 +323,19 @@ export function Gate({
           {children}
         </span>
       )}
-      {/* No gap between the action and the popover, so the pointer can travel to the link. */}
-      <span id={popoverId} hidden={!open} style={{ position: 'absolute', top: '100%', zIndex: 50, paddingTop: 6, ...side }}>
-        <span className={popoverClassName} style={{ display: 'flex', flexDirection: 'column', gap: 4, width: 'max-content', maxWidth: '16rem' }}>
-          <span>{locked ? message : grantLabel}</span>
-          {locked && (
-            <a href={requestUrl!} target="_blank" rel="noopener noreferrer" className={linkClassName}>
-              {linkText}
-            </a>
-          )}
-        </span>
-      </span>
+      {createPortal(
+        <span ref={popover} id={popoverId} hidden={!at} style={{ position: 'fixed', zIndex: 70, ...at }}>
+          <span className={popoverClassName} style={{ display: 'flex', flexDirection: 'column', gap: 4, width: 'max-content', maxWidth: '16rem' }}>
+            <span>{locked ? message : grantLabel}</span>
+            {locked && (
+              <a href={requestUrl!} target="_blank" rel="noopener noreferrer" className={linkClassName}>
+                {linkText}
+              </a>
+            )}
+          </span>
+        </span>,
+        document.body,
+      )}
     </span>
   )
 }

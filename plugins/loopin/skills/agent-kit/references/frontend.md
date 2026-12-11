@@ -55,7 +55,7 @@ import { AccessProvider, usePermissions, type AccessAnswer } from 'loopin-agent-
 | loading | nothing (so a locked button never flashes) |
 
 The kit owns the behaviour (disabled fieldset, pointer capture, focus and Escape handling, ARIA), and the popover
-floats so the layout never moves. The agent owns the look: `popoverClassName`, `linkClassName`; and `message`,
+floats so the layout never moves; it is drawn on the page (a portal), so a scrolling dialog or table never clips it. The agent owns the look: `popoverClassName`, `linkClassName`; and `message`,
 `linkText`, `align` (`start` | `center` | `end`; use `end` near the screen edge).
 
 ## `useGate(code)` - when you need to draw it differently

@@ -1,6 +1,6 @@
 {
   "name": "loopin-agent-utils",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "description": "Frontend kit for Loopin agents. The Python package is loopin_agent.",
   "type": "module",
@@ -9,6 +9,7 @@
     "./frontend": "./frontend/index.ts"
   },
   "peerDependencies": {
-    "react": ">=18"
+    "react": ">=18",
+    "react-dom": ">=18"
   }
 }

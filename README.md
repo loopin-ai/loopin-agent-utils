@@ -115,7 +115,8 @@ React state, never in localStorage or a cookie.
 **`<Gate permission>`** is the ready-made way to draw one button. Allowed: the button as it is. Temporary grant: the button as it is, and hovering or
 tabbing to it shows how much access is left (*Temporary access · 3 uses left · until 6:00 pm*). Locked but requestable: the button stays in its own place, dimmed and unclickable, and hovering or tabbing to it
 opens a popover with the reason and a *Request access* link (new tab). Otherwise nothing. The popover floats, so nothing in the layout
-moves. The kit does the behaviour; pass `popoverClassName` and `linkClassName` for the look, and `message`, `linkText` or
+moves, and it is drawn on the page (under the action, or over it when there is no room below), so a dialog or table
+that scrolls does not clip it; it closes when anything scrolls. It needs `react-dom`. The kit does the behaviour; pass `popoverClassName` and `linkClassName` for the look, and `message`, `linkText` or
 `align` (`start`, `center`, `end`) to change the text or the side.
 
 **`useGate(code)`** returns everything one button or page needs, with no styling, so each agent draws it in its own look:

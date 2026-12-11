@@ -1,6 +1,6 @@
 {
   "name": "loopin",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Skills for building Loopin agents: how to use loopin-agent-utils (permissions, access checks, the frontend kit) in new and existing agents.",
   "author": {
     "name": "Loopin AI"
